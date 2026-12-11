@@ -1,487 +1,288 @@
-# Charter Web: Architecture Analysis
+# Charter: Architecture Analysis
 
-> Scope: design patterns, abstraction levels and structure of the current implementation.
-> Analysis only. No source files were changed. All code below is **illustrative**, not tested, and is meant to show direction.
-> Note: `CLAUDE.md`, `CRUSH.md` and `CONTEXT.md` do not exist in this repo, so the context comes from `README.md` plus the source.
+> **Status:** revised 11 December 2026, after the refactor it recommended. The first version of this document
+> (commit `9f4a3de`) analysed the code before anything changed. This one describes the code as it is now, records what
+> became of each recommendation, and lists what is still worth doing. Every number below was measured on the current tree.
 
-## 1. What the system is
+## 1. Summary
 
-A single-user, local, folder-backed Flask app for managing client projects. It has four capabilities:
+Charter is a single-user, local, folder-backed Flask application for tracking client engagements: links, tags, notes,
+documents, [Beads](https://github.com/gastownhall/beads) tasks, an issues dashboard, and a per-project calendar.
 
-| Capability | Backing store | External process |
+| | At the first analysis | Now |
 |---|---|---|
-| Project directory, links, tags | `project.json`, `links.json`, `tags.json` | none |
-| Notes (Markdown) and documents (uploads) | `notes/*.md`, `docs/*` | none |
-| Tasks / issues dashboard | per-project Beads (Dolt) repo plus `.charter-issues.json` snapshot | `bd` CLI |
-| "Ask Bob" conversations | `conversations/<uuid>.json` | `bob acp` (JSON-RPC over stdio) |
+| Application code | `app.py` 541 lines + `bob_client.py` 70 | 7 modules with no Flask import (635 lines), a 7-file web layer (528 lines), and a 63-line `app.py` plus an 8-line `wsgi.py` |
+| Largest module | 541 lines, eight responsibilities | 180 lines (`beads.py`), one responsibility |
+| Tests | 2 long scripts, run only inside Docker | 294 tests in 15 files (2,126 lines), runnable with `pytest` |
+| Tooling | none | ruff (E, F, W, I, B at 120 columns), pytest, `pyproject.toml` |
+| Entry points | `app:app`, a module that created directories on import | `create_app(settings, tracker)` and `wsgi.py` |
+| Integrations | Beads and Bob tangled into the views | Beads behind `beads.py`; Bob removed |
+| Features | projects, links, tags, notes, documents, tasks, issues dashboard, Bob chats | the same minus Bob, plus project deletion, the engagements calendar, collapsed project cards, a Host allowlist |
 
-Footprint: `app.py` (541 lines), `bob_client.py` (70 lines), 13 templates, 1 JS file, 2 script-style tests.
+**Verdict.** The structural problems the first analysis found are fixed: layering, duplicated persistence idioms,
+`abort()` in helpers, import-time side effects, module-global scheduler state, and untestable views. What remains is
+smaller and mostly about the edges: a few workflows still live in views, listings are strict about corrupt files,
+the templates are dense, there is no CI, and the app sets no security headers (section 6).
 
-### Current structure
-
-```
-charter-revamp/
-├── app.py            ← routing + validation + persistence + locking + Beads adapter
-│                       + background scheduler + CLI command + Jinja filters + error handler
-├── bob_client.py     ← ACP/JSON-RPC client (the only real module boundary)
-├── templates/        ← dense, mostly single-line Jinja; macros live in base.html
-├── static/           ← CSS, one polling script, icons
-├── seed/links.json   ← project link template
-└── tests/            ← smoke.py, bob_chats.py (top-level scripts, no runner)
-```
-
-### Current data flow (as implemented)
+## 2. The system today
 
 ```
-Browser ──HTTP──▶ Flask view function (app.py)
-                    │  validates form (field/http_url/abort)
-                    │  takes flock (.lock / .issue-sync.lock / .<cid>.lock)
-                    │  read_json → mutate dict → atomic_write(json.dumps)
-                    ├──▶ subprocess `bd …`  (abort(503) on failure, inside the helper)
-                    ├──▶ asyncio.run(ask_bob(...))  (blocks a gunicorn thread ≤ 90 s)
-                    └──▶ render_template(...)  (templates re-read JSON via summary())
-
-Background thread "charter-issue-sync" (lazy-started from a GET)
-   └─▶ ThreadPoolExecutor(3) ─▶ sync_tracker ─▶ bd(...) ─▶ .charter-issues.json
+charter-web/
+├── app.py            Settings + create_app() + the configure-trackers command            (63 lines)
+├── wsgi.py           server entry point: create_app(background_sync=True)
+├── beads.py          BeadsCLI, IssueSnapshots, IssueSyncer; no Flask import             (180)
+├── engagements.py    calendar logic: pure functions over the saved task list; no Flask   (178)
+├── notes.py          note file format + NoteRepo; no Flask                               (75)
+├── workspace.py      project statistics and safe deletion; no Flask                      (65)
+├── storage.py        atomic_write, lock, JsonDoc; no Flask                               (73)
+├── ids.py            slug / hex32 patterns and URL converters                            (27)
+├── errors.py         DomainError hierarchy (carries an HTTP status, imports no Flask)    (37)
+├── web/              one blueprint per area + shared helpers                             (528)
+│   ├── __init__.py   host + origin checks, template filters, error pages
+│   ├── common.py     form/project helpers and access to the app's services
+│   └── projects.py  tags.py  notes.py  docs.py  issues.py
+├── templates/        16 server-rendered templates, with partials and a macros file
+├── static/           style.css, one small script (issue-refresh.js), icons
+└── tests/            unit tests with fakes, web tests, real-bd integration tests
 ```
 
----
+Dependencies point one way: `web` calls the Flask-free modules, and they never import `web`. That is why almost all
+behaviour can be tested without a request.
 
-## 2. Findings by abstraction level
+```
+Browser ──HTTP──▶ web/ view
+                   │  before_request: Host allowlist, then Origin check
+                   │  validate input ─▶ DomainError ─▶ one handler ─▶ the matching HTTP error page
+                   ├─ reads  ─▶ JSON and Markdown files (JsonDoc, NoteRepo)
+                   │         ─▶ the saved task list (.charter-issues.json); a page never runs bd
+                   ├─ writes ─▶ lock ─▶ atomic write
+                   │         ─▶ IssueSyncer.change(): bd write, then merge its answer into the saved list
+                   └─ render_template ─▶ templates (partials, macros)
 
-### 2.1 Module / layering: one file plays every role
-
-`app.py` mixes at least eight responsibilities with no internal seam:
-
-| Responsibility | Where | Smell |
-|---|---|---|
-| App/config/bootstrap | L24-29 | Side effects at import (`ROOT.mkdir`). Tests must set `CHARTER_DATA` *before* importing the module |
-| Persistence primitives | L36-51 | Fine individually, but called directly from 15+ views |
-| Domain rules (slug, tag normalisation, link uniqueness) | L53-57, L186-264, L294-296 | Interleaved with `request.form` and `abort` |
-| Beads adapter | L60-67, L94-145 | The adapter calls `abort(503)`, so HTTP concerns leak into infrastructure |
-| Background scheduler | L70-129 | Module-level mutable globals, started lazily from `GET` handlers |
-| Admin CLI | L153-172 | Lives beside routes, shares helpers |
-| Presentation (filters, error handler) | L476-494 | Registered mid-file, scattered |
-| Routes (~20) | whole file | Order of definition is incidental |
-
-**Consequence:** every change touches the one file, nothing can be unit-tested without Flask's request context, and the Beads and Bob integrations cannot be swapped or faked without `unittest.mock.patch('app.bd')` (which `tests/smoke.py` does).
-
-### 2.2 Persistence: a hand-rolled document store with no abstraction
-
-The repeated idiom is:
-
-```python
-with lock(path):                      # add_link, tags, selected_tags, project_tags, note, upload
-    data = read_json(target)
-    data[key] = value                 # domain mutation
-    atomic_write(target, json.dumps(data, indent=2) + '\n')
+wsgi.py ─▶ IssueSyncer thread: every 5 minutes, per-project lock, re-checks freshness under the lock
+           ─▶ BeadsCLI ─▶ bd ─▶ saved task list
 ```
 
-- It appears in 5 places, with the serialisation format (`indent=2` + trailing newline) copy-pasted each time. `new()` and `save_snapshot()` use different formats (no `indent`, no newline).
-- The "schema" is implicit: `summary()` (L182) returns `dict(id=..., **project.json, links=...)`. Missing keys such as `tags` are handled with `.get` in templates but not in Python.
-- Notes use a bespoke file format (`<!-- {json} -->\n\n body`, L323-325, L430) with its own parser and an escape hack (`replace('-->', r'-->')`). A corrupt note raises `ValueError` and takes down the whole project page.
-- Locking is coarse and inconsistent:
-  - `.lock` is one per project, shared by links, tags, notes and uploads.
-  - `ROOT/.lock` serialises all tag writes.
-  - `.issue-sync.lock` guards the tracker.
-  - `conversation()` hand-rolls non-blocking `flock` instead of using `lock()`.
-  - `fcntl.flock` is POSIX-only and the README itself documents data loss over Colima SSHFS.
-- Read amplification: `index()` calls `summary()` for every project (2 file reads each). `conversations()` parses every chat JSON on every request just to show titles.
+## 3. What became of the original recommendations
 
-### 2.3 Request handling: fat controllers and handler-to-handler calls
+| # | Recommendation | Outcome | Commit |
+|---|---|---|---|
+| 1 | Tooling: ruff, pytest, `pyproject.toml` | Done. Lint is clean and 294 tests run in about 90 s | `1661a32` |
+| 2 | `create_app()` and typed `Settings` | Done. A `Routes` collector bridged the gap until step 8 | `1dceaac` |
+| 3 | Domain errors instead of `abort()` | Done. One handler maps them to the matching werkzeug error, so pages and messages are unchanged | `69fc5e8` |
+| 4 | A storage seam for locked JSON edits | Done as `JsonDoc.edit()`, which also skips the write when nothing changed | `f04ae7c` |
+| 5 | URL converters for IDs | Done. IDs from forms are still validated where they are used, because converters only see URLs | `b332d50` |
+| 6 | A Flask-free Beads adapter and an owned sync component | Done. Background sync is opt-in and started by `wsgi.py`, not by a GET | `23f8707` |
+| 7 | `ChatService` and a layered Bob client | Done, then **removed** with the whole Bob integration: replies took up to 90 s and Bob runs on the same machine | `dd8854b`, `36546b4` |
+| 8 | Blueprints and template partials | Done. Added `?partial=1` so the dashboard refresh fetches only the changed fragment | `38c9130` |
+| 9 | Decide on asynchronous chat replies | Moot once Bob was removed | |
 
-- `conversation()` (L373-406) is a 33-line view that does ID validation, symlink defence, locking, optimistic concurrency, persistence, calling an external agent, error recording and a second persistence step. This is the application's most important workflow and has no service seam.
-- `dashboard_bob()` (L409-412) **calls another view function directly** (`return conversation(pid, ...)`) instead of sharing a service. This ties two URLs together by accident.
-- `project()` (L328-344) is a three-way `if tab ==` dispatcher that also starts the background worker. A GET with a side effect is hidden coupling.
-- `issues()` (L514-541) builds a view-model (filtering, sorting, status set union) inline. It is the only place that logic exists, so it cannot be reused or tested alone.
-- Validation is procedural (`field()`, `http_url()`, regexes repeated at L177, L361, L376, L420, L468). The ID patterns `[a-f0-9]{32}` and `[0-9a-f]{32}` are spelled differently in different spots.
+Where the result differs from the proposal, on purpose:
 
-### 2.4 Integrations
+- **Flat modules, not a `charter/` package.** Fewer moving parts for the Docker `COPY` list and for readers; the boundary
+  is the file.
+- **No `Protocol` classes for the ports.** `create_app(settings, tracker=...)` takes any object with the right methods
+  and the tests use fakes. A `Protocol` would document the seam better (recommendation P2-2).
+- **Domain objects are still plain dicts.** Typed models were proposed; at this size they would add ceremony without
+  catching real bugs yet.
+- **No DI framework.** The services hang off `app.extensions['charter']`.
 
-**Beads (`bd`)**
-- Good: the snapshot (`.charter-issues.json`) is a sound read-through cache. GETs never shell out (tests assert this), and `attempted >= requested` is a neat staleness guard.
-- Weak: `bd()` mixes subprocess execution, env construction and `abort(503)`. `sync_tracker` then has to catch `HTTPException` to survive its own helper (L101). That is a layering inversion.
-- Weak: `change_issue` merges CLI results into the snapshot by hand and falls back to a full sync if never synced. That is cache-invalidation logic embedded in a route helper.
-- Weak: scheduler lifecycle is module-global state (`_scheduler`, `_issue_readers`, `_scheduler_lock`). It is only correct with `--workers 1` (the Dockerfile pins this, the README's native command does not). With N workers you get N schedulers hitting the same Dolt stores. There is no shutdown or health reporting.
-- Weak: `POST /issues/sync` blocks the request thread on `future.result()` for every project, with up to 90 s per `bd` call.
+## 4. Findings by abstraction level, as of now
 
-**Bob (`bob_client.py`)**
-- Good: it is a real module boundary with a narrow function signature, typed error (`BobError`), a hard timeout and guaranteed subprocess cleanup in `finally`. Tests use a fake `bob` executable on `PATH`, which is a good seam.
-- Weak: `ask_bob` is one 60-line function with two nested closures (`send`, `call`) and a `run` coroutine. JSON-RPC framing, ACP protocol steps, prompt construction and result validation are all in the same scope. Request IDs `1, 2, 3` are hard-coded, and `timeout=90`, the `4 MiB` limit and `'bob/mode': 'ask'` are inline magic values.
-- Weak: history is re-serialised into the prompt as JSON on every turn (growth is O(n) per turn, with no truncation or token budget). Errored turns are included with `reply: null`.
-- Weak: `asyncio.run()` inside a sync Flask view holds one of 4 gunicorn threads, and the per-conversation `flock`, for up to 90 s. Four concurrent questions starve the whole app.
-- Weak: no `Protocol`/interface, so the view imports the concrete function.
+### 4.1 Layering: fixed, with two workflows still in the web layer
 
-### 2.5 Presentation
+`app.py` no longer does anything but build the app. The business logic now sits in modules that import no Flask:
+tasks and sync (`beads.py`), the calendar (`engagements.py`), notes, deletion, storage. Two workflows remain in views:
 
-- Templates are dense one-liners with inline `style=` and logic (`issues.html` L24-37). `base.html` holds three macros that belong in a macros file. There is only one real partial (`_tag_fields.html`).
-- Server-side rendering plus a 30-second full-page refetch/DOM-swap (`issue-refresh.js`) is simple and robust, but it re-runs the whole `issues()` view and re-parses the HTML. Acceptable at this scale; it does not scale to many projects.
-- Security posture is reasonable for local single-user use: path/symlink checks, `secure_filename`, Markdown with `html: False`, `rel=noopener`. Gaps worth recording: CSRF is an Origin check only when the header is present (L476-479), so a request with no `Origin` passes; `SECRET_KEY` and sessions are unused.
+- **Onboarding a new project** is about 22 lines in `web/projects.py::new`: slug and ID generation, the scratch
+  directory, copying the link template, initialising the tracker, writing `project.json`, the first snapshot, and the
+  atomic rename. It is correct and well tested, but it can only be exercised through a request.
+- **Tags** (`web/tags.py`) mix tag rules (normalisation, the default documentation URL, the shared directory file) with
+  form handling, and `projects.py` imports from it. Links have the same shape (`links_from_form`).
 
-### 2.6 Tests, tooling, delivery
+### 4.2 Persistence: one idiom, with a read cost
 
-- `tests/smoke.py` is a 100-line top-level script. It gives broad end-to-end coverage against real Beads, which is valuable, but it is one failure domain (first failed assert hides the rest), has no fixtures, and is only documented to run inside Docker.
-- No `pytest`, no linter configuration (`ruff`), no `pyproject.toml`, no type hints anywhere. This conflicts with the project owner's stated convention of running linting before commit.
-- `requirements.txt` pins `Flask==3.1.3`, `markdown-it-py==4.0.0`, `gunicorn==25.1.0`. I could not verify these exist on PyPI from this environment (`pip index` returned nothing), so check them before the next dependency bump.
-- Dockerfile is good: checksum-verified `bd`, non-root user, loopback-only publish in compose. It has no `HEALTHCHECK`, and the image deliberately has no Bob.
+Every write goes through `atomic_write` (temporary file, then `os.replace`). Read-modify-write goes through
+`JsonDoc.edit()` under the directory's `.lock`. Lock order is `.issue-sync.lock`, then `.lock`, and nothing takes them the
+other way round. Deletion renames the folder to a hidden `.deleting-…` name under both locks, then removes it, never
+following symlinks, and a startup sweep finishes any removal that failed.
 
----
+Still true:
 
-## 3. Pros and cons of the current implementation
+- **Reading is O(projects) per page view.** The index reads two small JSON files per project; the notes tab parses every
+  note; the calendar rebuilds its items from the saved task list on each view. All are fine at tens of projects and
+  hundreds of tasks, and none is cached.
+- **A corrupt note breaks its project's Notes tab.** `NoteRepo.list()` raises on a file it cannot parse, so one
+  hand-edited note returns a 500 for the whole tab (reproduced during this review). `NoteRepo.sources` was made tolerant
+  while it existed; `list()` never was.
+- **`fcntl.flock` is POSIX-only and unreliable on some network file systems.** The README already warns about SSHFS.
+
+### 4.3 Request handling: thin, but not uniformly
+
+Handlers are short and call helpers. Handler-to-handler calls and GET side effects are gone. All handlers validate IDs
+that come from forms; the calendar redirect is built only from parsed dates. The remaining weight is in
+`projects.new` (above) and `issues.dashboard`, which builds its row list inline.
+
+### 4.4 Integrations: one left, and it is isolated
+
+Beads is behind `BeadsCLI` (a thin wrapper that raises one error type), `IssueSnapshots` (the saved list) and `IssueSyncer`
+(refresh and write-through). Pages never run `bd`; a failing tracker keeps its last good list and is flagged. The adapter
+is where `bd`'s output format is parsed, so a change in `bd` would break one module, and `tests/test_beads.py` pins the
+command lines. The `bd` version is pinned (1.3.0) in the Dockerfile with a checksum.
+
+Date handling deserves a note. `bd` reads a date-only `--due` in the process's local time zone, so the calendar converts
+stored instants with the same zone (`engagements.local_day`). This is checked against the real `bd` in UTC, New York and
+Auckland, and inside the Docker image. Changing the server's zone later shifts existing due dates by a day; the README says so.
+
+### 4.5 Presentation: structured, still dense
+
+Blueprints, a macros file and partials replaced the single `base.html`. The refresh script now fetches a fragment instead
+of a whole page. Remaining issues: 28 of 199 template lines are over 200 characters (the longest is 834, in
+`project.html`), which makes diffs and review hard; three inline `style=` attributes remain (the icon mask and the strip
+bars), which also rules out a strict Content-Security-Policy without refactoring them into classes; and the calendar and
+card CSS lives in one long `style.css`.
+
+### 4.6 Tests, tooling and delivery
+
+294 tests in 15 files: 76 unit tests of the calendar, 66 of its web behaviour (including real-`bd` runs in three time
+zones), 34 for deletion, 31 for the project cards, and the rest for storage, notes, Beads, errors, IDs and sync. Several
+guard against drift between code and stylesheet (the colour palette) and between code and templates (every `url_for`
+names a real endpoint). Reviewers found real defects in nearly every feature, and each fix got a test that fails without it.
+
+Gaps: there is **no CI** (a public repository should run ruff and the non-integration tests on every push), almost no
+type hints, no coverage measurement, and `tests/smoke.py` is still one long script. The Docker image is about 745 MB
+(it installs `git` and `curl`) and has no `HEALTHCHECK`.
+
+### 4.7 Security posture
+
+Charter has no authentication by design: it is for one person on one machine.
+
+| Control | State |
+|---|---|
+| Listens on loopback only (Compose publishes `127.0.0.1`) | yes |
+| Host allowlist (blocks DNS rebinding); extend with `CHARTER_ALLOWED_HOSTS` | yes |
+| Origin check on POST | yes, when the browser sends an `Origin` header |
+| Path, symlink and ID validation; `secure_filename`; documents served as attachments | yes |
+| Markdown renders with raw HTML off; templates autoescape | yes |
+| Destructive actions: POST only, confirmation page, symlink-safe, locked | yes |
+| CSRF tokens | no (the Host and Origin checks stand in) |
+| Response security headers (`X-Frame-Options`, CSP, `nosniff`) | **none set** |
+
+The missing headers matter more now that deletion exists. A hostile page that knew a project's ID could frame its delete
+confirmation page and trick a click on **Delete project permanently**. The click would come from a form served by
+Charter itself, so both the Host and Origin checks would pass. Framing is the one attack the current controls do not stop.
+
+### 4.8 Operations: two lessons
+
+1. **A server left running through an update serves old code with new templates.** Jinja loads each template from disk the
+   first time it renders, so a process started before a change fails with `BuildError` on pages it had not yet rendered.
+   This caused two production 500s during this project. The fix is cheap (P1-3).
+2. **Environment matters in ways the code cannot see.** A Docker bind mount under an unshared path becomes an empty
+   root-owned folder; the container's time zone defaults to UTC; an inherited stale API variable once overrode a working
+   login. The README's troubleshooting table now covers the first two.
+
+## 5. Pros and cons of the current implementation
 
 | Area | Pros | Cons |
 |---|---|---|
-| **Overall structure** | Tiny, readable end to end; no framework magic; easy to deploy (3 pinned deps) | Single 541-line module; no layering; no package; import-time side effects |
-| **Storage** | Human-readable files, trivially backed up; atomic writes via `os.replace`; per-project isolation | No repository/schema layer; JSON read-modify-write idiom copy-pasted; inconsistent serialisation; custom note format; O(n) scans on list pages |
-| **Concurrency** | Atomic replace plus flock avoids torn writes; optimistic `version` checks on notes and chats are a good touch | Coarse shared locks; hand-rolled flock in `conversation()`; flock is unreliable on SSHFS/NFS (README admits it); lock files accumulate |
-| **Domain model** | Simple, obvious entities | Entities are bare dicts; rules live in views and helpers; `summary()` assembles ad-hoc shape |
-| **Validation** | Strict allow-list style (regex IDs, `http_url`, symlink checks) | Duplicated, inconsistently-spelled regexes; validation coupled to `request.form`/`abort`, so not reusable |
-| **Beads integration** | Snapshot cache keeps GETs fast and failure-tolerant; staleness guard; verified by tests | Adapter calls `abort`; catches `HTTPException` to survive itself; scheduler is module-global and worker-count-sensitive; sync blocks request threads |
-| **Bob integration** | Clean module boundary; typed error; timeout and cleanup; fake-binary test seam | One long function with closures; magic constants; full history re-sent each turn; blocks a worker thread up to 90 s; no interface |
-| **Routing** | Short, idiomatic Flask routes; `url_for` used consistently | Handler calls handler (`dashboard_bob`); GET with side effect (`start_sync_worker`); generic endpoint names (`new`, `task`, `note`) |
-| **Templates/UI** | No JS framework; accessible attributes (`aria-current`, `role=alert`); polling preserves form drafts | Dense one-liners; inline styles; macros inside `base.html`; view-model logic partly in templates |
-| **Security** | Path and symlink hardening; `secure_filename`; Markdown HTML disabled; loopback bind; hash-pinned `bd` | Origin check skipped when header absent; no CSRF token; error text from `bd` logged but parsing of `bd` output trusted |
-| **Testing** | Real Beads in tests (high fidelity); fake `bob` binary; asserts "GET never calls bd" | Script not a test suite; no fixtures or isolation between assertions; no unit tests (nothing is unit-testable); no CI config; Docker-only instructions |
-| **Tooling/quality** | Dependencies minimal and pinned | No linter, type hints, `pyproject.toml`; versions unverified here |
-| **Ops** | Hardened container, healthy compose defaults | `--workers 1` is a hidden correctness requirement (scheduler); no healthcheck; no structured logging |
+| **Structure** | Small, flat, one responsibility per module; Flask-free core; `app.py` is 63 lines | Onboarding and tags still live in views |
+| **Storage** | Plain files, easy to inspect and back up; atomic writes; one locked-edit idiom; safe deletion with a startup sweep | Reads are uncached and O(projects); a corrupt note breaks its Notes tab; `flock` is POSIX-only |
+| **Concurrency** | Documented lock order; optimistic version checks on notes; sync re-checks freshness under a per-project lock | One sync thread per process; stacked deletes can wait behind a slow `bd` call |
+| **Domain model** | Rules sit in pure functions that are easy to test | Entities are bare dicts with implicit schemas; almost no type hints |
+| **Errors** | One hierarchy, one handler, messages unchanged | Some validation still lives next to `request.form` |
+| **Beads integration** | Pages never shell out; failure keeps the last list; adapter is the only parser of `bd` output | Pinned to one `bd` version; no formal interface for the tracker |
+| **Calendar** | Pure and thoroughly tested; correct across time zones; hardened against odd data | Rebuilds its items on every view (fine at this scale) |
+| **Templates and UI** | Server-rendered, no framework, accessible markup, tested rendering | Very long template lines; three inline styles block a strict CSP |
+| **Security** | Loopback, Host allowlist, Origin check, careful path handling | No security headers (framing is possible); no CSRF tokens |
+| **Testing** | 294 tests, real-`bd` integration tests, drift guards, mutation-checked guards | No CI, no coverage number, one monolithic smoke script |
+| **Delivery** | Pinned and checksum-verified `bd` in a non-root image; verified from a fresh clone | Large image, no healthcheck, restart discipline is manual |
 
-**Net assessment:** this is an effective, deliberately small application whose *behaviour* is well considered (atomic writes, optimistic concurrency, snapshot cache, safe-by-default parsing). The weakness is *structural*. Everything depends directly on Flask's request context and on the filesystem layout, so each new feature (a new entity, a new integration, a second worker) increases coupling. The right next step is to extract seams, not to rewrite.
+## 6. What I would still do, in priority order
 
----
+Each item is small. The snippets are illustrative, not applied.
 
-## 4. Proposed architecture
+### P1: do these before sharing widely
 
-Goal: keep the file-backed, no-database simplicity, but introduce four seams: **config/app factory**, **storage**, **services (domain logic)** and **ports/adapters** for Beads and Bob. Views become thin.
-
-### 4.1 Target layout
-
-```
-charter/
-├── __init__.py            # create_app(settings)
-├── config.py              # Settings dataclass (env → typed)
-├── errors.py              # DomainError hierarchy (no Flask imports)
-├── domain/
-│   ├── models.py          # Project, Note, Conversation, Turn, Issue (dataclasses)
-│   └── ids.py             # slugify(), ID patterns, Flask URL converters
-├── storage/
-│   ├── fs.py              # JsonDoc, FileLock, safe_path()
-│   └── repos.py           # ProjectRepo, NoteRepo, TagRepo, ChatRepo
-├── services/
-│   ├── projects.py        # onboarding, links
-│   ├── tags.py
-│   ├── notes.py
-│   ├── chats.py           # ChatService (turn workflow)
-│   └── issues.py          # IssueService + SnapshotCache
-├── adapters/
-│   ├── beads.py           # BeadsCLI implements IssueTracker
-│   └── bob.py             # AcpBob implements Assistant
-├── jobs/
-│   └── issue_sync.py      # IssueSyncer with start()/stop()
-├── web/
-│   ├── __init__.py        # register_blueprints, error handlers, filters
-│   ├── projects.py  notes.py  docs.py  tags.py  issues.py  chats.py
-│   └── templates/ (macros.html, partials/…)
-└── cli.py                 # configure-trackers etc.
-tests/
-├── unit/        # services with in-memory fakes
-├── integration/ # real bd, fake bob binary
-└── conftest.py
-```
-
-### 4.2 Application factory and typed settings (removes import-time side effects)
+**1. Security headers, to stop framing of the delete page.**
 
 ```python
-# charter/config.py
-from dataclasses import dataclass
-from pathlib import Path
-import os
-
-@dataclass(frozen=True)
-class Settings:
-    data_dir: Path
-    sync_interval: int = 300
-    bob_timeout: int = 90
-    max_upload: int = 25 * 1024 * 1024
-
-    @classmethod
-    def from_env(cls) -> "Settings":
-        return cls(data_dir=Path(os.getenv("CHARTER_DATA", "data")).resolve())
+@app.after_request
+def harden(response):
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'same-origin')
+    return response
 ```
 
-```python
-# charter/__init__.py
-def create_app(settings: Settings | None = None, *, tracker=None, assistant=None) -> Flask:
-    settings = settings or Settings.from_env()
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+A full `Content-Security-Policy` needs the three inline styles turned into classes first.
 
-    app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = settings.max_upload
-
-    fs = FileStore(settings.data_dir)
-    app.extensions["charter"] = Container(
-        projects=ProjectService(ProjectRepo(fs), tracker or BeadsCLI()),
-        chats=ChatService(ChatRepo(fs), assistant or AcpBob(timeout=settings.bob_timeout)),
-        issues=IssueService(SnapshotCache(fs), tracker or BeadsCLI()),
-        # ...
-    )
-    register_web(app)
-    return app
-```
-
-Benefit: tests call `create_app(Settings(tmp_path), tracker=FakeTracker(), assistant=FakeBob())`. No `patch('app.bd')`, no env-before-import ordering.
-
-### 4.3 A storage seam instead of copy-pasted read/lock/write
+**2. A tolerant notes listing.** A corrupt note should appear as a placeholder, not take the tab down.
 
 ```python
-# charter/storage/fs.py
-class JsonDoc:
-    """One JSON file with locked, atomic read-modify-write."""
-    def __init__(self, path: Path, default=None):
-        self.path, self.default = path, default
-
-    def read(self):
+def list(self, project):
+    notes = []
+    for file in self._folder(project).glob('*.md'):
+        if file.is_symlink():
+            continue
         try:
-            return json.loads(self.path.read_text())
-        except FileNotFoundError:
-            return copy.deepcopy(self.default)
-
-    @contextmanager
-    def edit(self):
-        with FileLock(self.path.with_suffix(".lock")):
-            data = self.read()
-            yield data                       # caller mutates in place
-            self._write(data)
-
-    def _write(self, data):
-        atomic_write(self.path, json.dumps(data, indent=2) + "\n")
+            notes.append(read_note(file))
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning('Unreadable note %s', file.name)
+            notes.append(dict(id=file.stem, title=f'Unreadable note ({file.name})', body='', updated=''))
+    return sorted(notes, key=lambda n: n.get('updated', ''), reverse=True)
 ```
 
-The five duplicated blocks become:
+**3. Compile every template at startup,** so a running process is a consistent snapshot and a later edit on disk cannot
+cause a 500. Checked on the current templates: 16 compile in about 44 ms, and an edit made afterwards is not seen.
 
 ```python
-# services/tags.py
-def add(self, name: str, url: str | None) -> None:
-    name = normalise_tag(name)                       # raises ValidationError
-    with self.repo.directory.edit() as tags:
-        if name in tags:
-            raise Conflict("This tag already exists.")
-        tags[name] = validate_http_url(url) if url else docs_search(name)
+def preload_templates(app):
+    for name in app.jinja_env.list_templates():
+        app.jinja_env.get_template(name)       # a template that does not compile now fails at startup
 ```
 
-`FileLock` can wrap `fcntl.flock` today and be replaced (for example with `portalocker`, or a lock-directory strategy) for SSHFS later, in one place.
+**4. CI.** One workflow that runs `ruff check .` and `pytest -m "not integration"` on every push and pull request
+(the integration tests need `bd`; install it from the release, as the Dockerfile does, to include them).
 
-### 4.4 Domain errors instead of `abort()` everywhere
+### P2: structure
 
-```python
-# charter/errors.py  (no Flask import)
-class DomainError(Exception):
-    status = 400
-class ValidationError(DomainError): status = 400
-class Conflict(DomainError):        status = 409
-class NotFound(DomainError):        status = 404
-class TrackerUnavailable(DomainError): status = 503
-```
+1. **Extract onboarding, links and tags** into a Flask-free `ProjectService` (create, edit links, set tags), leaving views
+   that only parse the form and render. Tags and links would then be unit-testable like notes.
+2. **Write the tracker interface down** as a `typing.Protocol` so `BeadsCLI` and the test fake are checked against it:
 
-```python
-# charter/web/__init__.py
-@app.errorhandler(DomainError)
-def domain_error(exc):
-    return render_template("error.html", message=str(exc)), exc.status
-```
+   ```python
+   class IssueTracker(Protocol):
+       def init(self, project: Path) -> None: ...
+       def list_all(self, project: Path) -> list[dict]: ...
+       def create(self, project: Path, title: str, priority: str, due: str | None = None) -> dict: ...
+       def close(self, project: Path, issue_id: str) -> dict: ...
+       def set_due(self, project: Path, issue_id: str, due: str | None) -> list[dict]: ...
+   ```
+3. **Make `issues.dashboard` build its rows in a function** (`dashboard_rows(snapshots, ...)`) that can be tested without a request.
 
-This removes the `except HTTPException` workaround in `sync_tracker` and lets services and background jobs raise the same errors without a request context.
+### P3: polish
 
-### 4.5 Ports and adapters for Beads and Bob
+- Type hints and `mypy` on the Flask-free modules, which are small and stable.
+- Break up the long template lines; move the three inline styles into classes.
+- A short-lived cache for the project index if the project count ever reaches the hundreds.
+- A `HEALTHCHECK`, and a slimmer image (the build tools and `git` are only needed to install `bd` and for `bd init`).
 
-```python
-# charter/services/ports.py
-from typing import Protocol
+## 7. Decisions worth remembering
 
-class IssueTracker(Protocol):
-    def list_all(self, project_dir: Path) -> list[Issue]: ...
-    def create(self, project_dir: Path, title: str, priority: int) -> Issue: ...
-    def close(self, project_dir: Path, issue_id: str) -> Issue: ...
+| Decision | Why |
+|---|---|
+| Plain files, not a database | Backup, inspection and Beads' own per-project databases all work with folders; the data is small. |
+| Pages read a saved task list and never run `bd` | Page loads stay fast and a failing tracker cannot break them; writes refresh the list. |
+| Background sync only from `wsgi.py` | Tests, the CLI and the dev reloader must not start threads; `--preload` would lose the thread across the fork. |
+| Removed the Bob integration | Replies took up to 90 s, held a worker thread, and Bob runs on the same machine anyway. About 1,800 lines went. Existing chat files are left in place. |
+| Calendar days in the server's time zone | It is the zone `bd` uses to read a date-only due date, so the two always agree. |
+| Project colours from a hash of the ID, clashes resolved oldest first | Stable across machines and when projects are added, and any eight in a row differ. |
+| Host allowlist, not just an Origin check | The Origin check compares against the request's own Host header, which a DNS-rebinding page controls. |
 
-class Assistant(Protocol):
-    def reply(self, workspace: Path, turns: Sequence[Turn]) -> str: ...   # raises AssistantError
-```
+## 8. What I would still not do
 
-```python
-# charter/adapters/beads.py
-class BeadsCLI:
-    def __init__(self, binary="bd", timeout=90):
-        self.binary, self.timeout = binary, timeout
-
-    def _run(self, project_dir: Path, *args) -> str:
-        proc = subprocess.run(
-            [self.binary, *args], cwd=project_dir / "tasks", capture_output=True,
-            text=True, timeout=self.timeout, env=self._env(project_dir))
-        if proc.returncode:
-            raise TrackerUnavailable(proc.stderr.strip()[:500])
-        return proc.stdout
-```
-
-The Bob adapter can split framing from protocol so each piece is testable:
-
-```python
-# charter/adapters/bob.py
-class JsonRpcPipe:
-    """Newline-delimited JSON-RPC over a subprocess. Knows nothing about ACP."""
-    async def request(self, method, params) -> dict: ...
-    async def notifications(self): ...           # async iterator of session/update
-
-class AcpBob:
-    PROTOCOL = 1
-    MODE = "ask"
-
-    def reply(self, workspace, turns):
-        return asyncio.run(asyncio.wait_for(self._reply(workspace, turns), self.timeout))
-
-    async def _reply(self, workspace, turns):
-        async with self._spawn(workspace) as rpc:
-            await rpc.request("initialize", {"protocolVersion": self.PROTOCOL, "clientCapabilities": {}})
-            session = await rpc.request("session/new", self._session_params(workspace))
-            text = await self._prompt(rpc, session["sessionId"], build_prompt(turns))
-        return text
-
-def build_prompt(turns, *, max_chars=24_000) -> str:   # pure function → trivially unit-tested
-    ...
-```
-
-Request IDs move into `JsonRpcPipe` (an incrementing counter), the timeout and constants become named, and `build_prompt` gains a place to implement a history budget.
-
-### 4.6 Service layer for the one complex workflow
-
-```python
-# charter/services/chats.py
-class ChatService:
-    def __init__(self, repo: ChatRepo, assistant: Assistant): ...
-
-    def ask(self, project: Project, cid: str, question: str, expected_version: int) -> Conversation:
-        with self.repo.exclusive(project, cid, blocking=False) as chat:   # raises Conflict if busy
-            if len(chat.turns) != expected_version:
-                raise Conflict("This conversation has changed. Reopen it.")
-            turn = chat.append_question(question)
-            self.repo.save(chat)                                          # question is durable first
-            try:
-                turn.reply = self.assistant.reply(project.path, chat.turns)
-            except AssistantError as exc:
-                turn.error = str(exc)
-            turn.finish()
-            self.repo.save(chat)
-        return chat
-```
-
-The view collapses to three lines, and both `/conversations/<cid>` and the dashboard form call `chats.ask(...)`, which removes the handler-calls-handler pattern:
-
-```python
-# charter/web/chats.py
-@bp.post("/p/<slug:pid>/conversations/<hex32:cid>")
-def send(pid, cid):
-    svc.chats.ask(svc.projects.get(pid), cid, form_text("question", 12000), form_int("version"))
-    return redirect(url_for(".show", pid=pid, cid=cid))
-```
-
-To stop a slow answer from pinning a gunicorn thread, the same `ask()` can later run on a small executor, with the page polling like the issues refresh does. The service boundary makes that a local change.
-
-### 4.7 Issue sync as an owned component, not module globals
-
-```python
-# charter/jobs/issue_sync.py
-class IssueSyncer:
-    def __init__(self, issues: IssueService, projects: ProjectService, interval: int):
-        self._stop = threading.Event()
-        self._thread = None
-
-    def start(self):                       # called from create_app / gunicorn post_fork
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="issue-sync", daemon=True)
-            self._thread.start()
-
-    def stop(self):
-        self._stop.set()
-
-    def _loop(self):
-        while not self._stop.wait(self.interval):      # interruptible, no sleep()
-            self.issues.refresh_stale(self.projects.all(), max_age=self.interval)
-```
-
-- Start it at app start-up (or `post_fork`), not from a `GET`.
-- Guard cross-process duplication with the existing `.issue-sync.lock` (non-blocking) so `--workers N` stays safe.
-- `SnapshotCache` owns the snapshot schema (`items`, `synced`, `attempted`, `failed`) as a dataclass instead of a bare dict.
-
-### 4.8 Typed models and URL converters (kills the regex drift)
-
-```python
-# charter/domain/models.py
-@dataclass
-class Note:
-    id: str
-    title: str
-    body: str
-    created: str
-    updated: str
-
-# charter/domain/ids.py
-class Hex32(BaseConverter):
-    regex = r"[0-9a-f]{32}"
-class Slug(BaseConverter):
-    regex = r"[a-z0-9][a-z0-9-]*"
-app.url_map.converters.update(hex32=Hex32, slug=Slug)
-```
-
-Routes then declare `<slug:pid>` and `<hex32:cid>`, and Flask returns 404 before the view runs. This replaces the five scattered regex checks.
-
-### 4.9 Blueprints and templates
-
-- One blueprint per capability (`projects`, `notes`, `docs`, `tags`, `issues`, `chats`), each about 40-80 lines.
-- Move macros from `base.html` to `macros.html`. Split `issues.html` into `_issue_table.html` and `_composer.html`. Move inline `style=` into `style.css`.
-- Make `issues.html`'s `#issue-results` a partial that the same endpoint can return alone (`?partial=1`), so the polling script stops re-downloading the full page.
-
-### 4.10 Tests
-
-```python
-# tests/conftest.py
-@pytest.fixture
-def app(tmp_path):
-    return create_app(Settings(tmp_path), tracker=FakeTracker(), assistant=FakeBob())
-
-# tests/unit/test_tags.py
-def test_duplicate_tag_conflicts(app):
-    svc = app.extensions["charter"].tags
-    svc.add("PowerVS", None)
-    with pytest.raises(Conflict):
-        svc.add("powervs", None)
-```
-
-- Keep the current real-Beads script as `tests/integration/` (marked `@pytest.mark.integration`), and split it into one test per behaviour.
-- Add `pyproject.toml` with `ruff`, `pytest` and optionally `mypy --strict` on `services/` and `adapters/`.
-
----
-
-## 5. Suggested migration order (incremental, each step shippable)
-
-| # | Step | Risk | Payoff |
-|---|---|---|---|
-| 1 | Add `pyproject.toml`, `ruff`, `pytest`; convert `smoke.py` into pytest tests unchanged | Low | Fast feedback, lint gate |
-| 2 | Introduce `create_app()` + `Settings`; keep all routes in place | Low | Removes import-time side effects, enables fakes |
-| 3 | Extract `errors.py` and replace `abort()` in helpers with domain errors | Low | Fixes `bd()`/`sync_tracker` layering |
-| 4 | Extract `JsonDoc`/`FileLock` and collapse the five read-lock-write blocks | Low | Largest duplication win; single place to fix SSHFS locking |
-| 5 | Add URL converters for `slug`/`hex32` | Low | Removes regex drift |
-| 6 | Move Beads code to `adapters/beads.py` and `IssueSyncer`; start from app start, not `GET` | Medium | Removes globals, makes `--workers N` safe |
-| 7 | Extract `ChatService`, split `bob_client` into `JsonRpcPipe` + `AcpBob`, add `build_prompt` budget | Medium | Testable workflow; removes handler-calls-handler |
-| 8 | Split into blueprints and template partials | Low | Readability, smaller diffs |
-| 9 | Decide on async chat replies (thread pool + polling) | Medium | Stops 90 s thread pinning |
-
-## 6. Things deliberately **not** recommended
-
-- **A database or ORM.** The folder-per-project layout is a feature: it keeps backups, inspection and Beads' own per-project Dolt repos simple. A `repos.py` layer is enough abstraction.
-- **A JS framework or WebSockets.** Server-rendered pages plus partial polling fit a single-user local tool.
-- **A DI framework.** A plain container built in `create_app()` is sufficient at this size.
-- **A big-bang rewrite.** Steps 1-5 give most of the benefit at low risk and keep the existing end-to-end test as a safety net.
-
-## 7. Open questions worth confirming
-
-1. Is multi-worker gunicorn, or any non-local filesystem such as SSHFS or NFS, a real target? That decides how much to invest in the lock abstraction (step 4) and sync de-duplication (step 6).
-2. Should Bob replies stay synchronous? A 90 s blocking request is fine for one user but sets a hard concurrency ceiling of 4.
-3. Is the Origin-only CSRF posture acceptable if the bind address ever moves off loopback (Dockerfile binds `0.0.0.0`, compose publishes loopback only)?
+- **A database or ORM.** The folder-per-project layout is a feature.
+- **A JavaScript framework or WebSockets.** Server-rendered pages with one refresh script fit a single-user local tool.
+- **A dependency-injection framework.** `app.extensions['charter']` is enough at this size.
+- **Authentication.** The tool is for one person on one machine. If it ever needs to be shared, put an authenticating
+  proxy in front of it rather than building accounts into it.
