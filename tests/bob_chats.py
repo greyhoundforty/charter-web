@@ -37,7 +37,8 @@ for line in sys.stdin:
 ''')
     fake.chmod(0o700)
     os.environ['PATH'] = str(fake.parent) + os.pathsep + os.environ['PATH']
-    from app import app
+    from app import create_app
+    app = create_app()
     for name in ('one','two'):
         directory = workspace / name
         directory.mkdir(parents=True)
@@ -59,7 +60,7 @@ for line in sys.stdin:
     assert client.post(url,data=dict(question='Offline question',version='2')).location == url
     assert b'Charter could not start Bob Shell' in client.get(url).data
     subprocess.run([sys.executable,'-c',
-        "from app import app; page=app.test_client().get("+repr(url)+").data; "
+        "from app import create_app; page=create_app().test_client().get("+repr(url)+").data; "
         "assert all(s in page for s in (b'First answer', b'Follow-up answer', b'Offline question'))"],
         cwd=root,check=True)
     print('PASS: ACP text replies, follow-up context, duplicate send, offline history, '

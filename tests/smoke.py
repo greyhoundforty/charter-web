@@ -1,15 +1,14 @@
 """Run against a disposable folder and the real embedded Beads CLI."""
 import io
-import os
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 with TemporaryDirectory() as workspace:
-    os.environ['CHARTER_DATA'] = workspace
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from app import app
+    from app import Settings, create_app
+    app = create_app(Settings(Path(workspace)))
     app.testing = True
     client = app.test_client()
 

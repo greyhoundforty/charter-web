@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -15,17 +16,55 @@ from time import sleep, time
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
-from flask import Flask, abort, redirect, render_template, request, send_from_directory, url_for
+from flask import Flask, abort, current_app, redirect, render_template, request, send_from_directory, url_for
 from markdown_it import MarkdownIt
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from bob_client import BobError, ask_bob
 
-app = Flask(__name__)
-app.config['MAX_CONTENT_LENGTH'] = 25 * 1024 * 1024
-ROOT = Path(os.getenv('CHARTER_DATA', 'data')).resolve()
-ROOT.mkdir(parents=True, exist_ok=True)
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    sync_seconds: int = 300
+    max_upload: int = 25 * 1024 * 1024
+
+    @classmethod
+    def from_env(cls):
+        return cls(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve())
+
+
+class Routes:
+    """Collects views so they register on any app with stable, unprefixed endpoints."""
+
+    def __init__(self):
+        self._rules = []
+
+    def route(self, rule, **options):
+        def decorator(view):
+            self._rules.append((rule, view, options))
+            return view
+        return decorator
+
+    def get(self, rule, **options):
+        return self.route(rule, methods=['GET'], **options)
+
+    def post(self, rule, **options):
+        return self.route(rule, methods=['POST'], **options)
+
+    def register(self, app):
+        for rule, view, options in self._rules:
+            app.add_url_rule(rule, view_func=view, **options)
+
+
+routes = Routes()
+
+
+def root():
+    return current_app.config['CHARTER'].data_dir
+
+
 LINK_TEMPLATE = Path(__file__).parent / 'seed/links.json'
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
@@ -63,20 +102,36 @@ def bd(path, *args):
                             timeout=90, env={**os.environ, 'BEADS_DIR': str(path / '.beads'),
                                             'GIT_CEILING_DIRECTORIES': str(path.parent)})
     if result.returncode:
-        app.logger.error('Beads failed: %s', result.stderr)
+        current_app.logger.error('Beads failed: %s', result.stderr)
         abort(503, 'The issue tracker could not finish this operation. Please retry.')
     return result.stdout
 
 
-SYNC_SECONDS = 300
 _snapshot_file = '.charter-issues.json'
-_issue_readers = ThreadPoolExecutor(max_workers=3)
-_scheduler_lock = Lock()
-_scheduler = None
+
+
+class SyncWorker:
+    """Per-app issue reader pool and periodic sync thread."""
+
+    def __init__(self, interval):
+        self.interval = interval
+        self.readers = ThreadPoolExecutor(max_workers=3)
+        self._lock = Lock()
+        self._thread = None
+
+    def start(self, app):
+        with self._lock:
+            if self._thread is None:
+                self._thread = Thread(target=periodic_sync, args=(app, self), name='charter-issue-sync', daemon=True)
+                self._thread.start()
+
+
+def sync_worker():
+    return current_app.extensions['charter_sync']
 
 
 def project_paths():
-    return [p for p in ROOT.iterdir() if not p.name.startswith('.') and not p.is_symlink()
+    return [p for p in root().iterdir() if not p.name.startswith('.') and not p.is_symlink()
             and (p / 'project.json').is_file()]
 
 
@@ -100,7 +155,7 @@ def sync_tracker(path, requested):
         try:
             items = json.loads(bd(path/'tasks', 'list', '--all', '--limit', '0', '--json')) or []
         except (HTTPException, subprocess.TimeoutExpired, OSError, ValueError):
-            app.logger.exception('Issue sync failed for %s', path.name)
+            current_app.logger.exception('Issue sync failed for %s', path.name)
             snapshot.update(attempted=time(), failed=True)
             atomic_write(path / _snapshot_file, json.dumps(snapshot))
         else:
@@ -108,26 +163,29 @@ def sync_tracker(path, requested):
 
 
 def sync_projects(paths, requested):
-    futures = [_issue_readers.submit(sync_tracker, path, requested) for path in paths]
+    app = current_app._get_current_object()
+
+    def in_context(path):
+        with app.app_context():  # pool threads do not inherit the caller's app context
+            sync_tracker(path, requested)
+
+    futures = [sync_worker().readers.submit(in_context, path) for path in paths]
     for future in futures:
         future.result()
 
 
-def periodic_sync():
-    while True:
-        try:
-            sync_projects(project_paths(), time() - SYNC_SECONDS)
-        except Exception:
-            app.logger.exception('Periodic issue sync could not finish')
-        sleep(SYNC_SECONDS)
+def periodic_sync(app, worker):
+    with app.app_context():
+        while True:
+            try:
+                sync_projects(project_paths(), time() - worker.interval)
+            except Exception:
+                current_app.logger.exception('Periodic issue sync could not finish')
+            sleep(worker.interval)
 
 
 def start_sync_worker():
-    global _scheduler
-    with _scheduler_lock:
-        if _scheduler is None:
-            _scheduler = Thread(target=periodic_sync, name='charter-issue-sync', daemon=True)
-            _scheduler.start()
+    sync_worker().start(current_app._get_current_object())
 
 
 def change_issue(path, *args):
@@ -165,16 +223,15 @@ def configure_tracker(path):
         role.check_returncode()
 
 
-@app.cli.command('configure-trackers')
 def configure_trackers():
     """Set up project-local Git roles for existing Beads trackers."""
-    for path in ROOT.iterdir():
+    for path in root().iterdir():
         if not path.name.startswith('.') and not path.is_symlink() and (path / 'tasks/.beads').is_dir():
             configure_tracker(path / 'tasks')
 
 
 def project_dir(pid):
-    path = ROOT / pid
+    path = root() / pid
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', pid) or path.is_symlink() or not (path / 'project.json').is_file():
         abort(404)
     return path
@@ -203,7 +260,7 @@ def links_from_form(path):
     atomic_write(path, json.dumps(links, indent=2) + '\n')
 
 
-@app.post('/p/<pid>/links/add')
+@routes.post('/p/<pid>/links/add')
 def add_link(pid):
     path = project_dir(pid)
     label = field('label', 120)
@@ -219,7 +276,7 @@ def add_link(pid):
 
 
 def tag_directory():
-    path = ROOT / 'tags.json'
+    path = root() / 'tags.json'
     return read_json(path) if path.exists() else {}
 
 
@@ -234,18 +291,18 @@ def docs_search(name):
     return 'https://cloud.ibm.com/docs/search?' + urlencode({'q': name})
 
 
-@app.route('/tags', methods=['GET', 'POST'])
+@routes.route('/tags', methods=['GET', 'POST'])
 def tags():
     if request.method == 'POST':
         name = tag_name(request.form.get('tag', ''))
         value = request.form.get('url', '').strip()
         url = http_url(value, name) if value else docs_search(name)
-        with lock(ROOT):
+        with lock(root()):
             directory = tag_directory()
             if name in directory and request.form.get('action') != 'edit':
                 abort(409, 'This tag already exists. Use its documentation URL field to edit it.')
             directory[name] = url
-            atomic_write(ROOT / 'tags.json', json.dumps(directory, indent=2) + '\n')
+            atomic_write(root() / 'tags.json', json.dumps(directory, indent=2) + '\n')
         return redirect(url_for('tags'))
     return render_template('tags.html', directory=tag_directory())
 
@@ -256,16 +313,16 @@ def selected_tags():
         names.append(tag_name(request.form['new_tag']))
     names = sorted(set(names))
     if names:
-        with lock(ROOT):
+        with lock(root()):
             directory = tag_directory()
             if any(name not in directory for name in names):
                 for name in names:
                     directory.setdefault(name, docs_search(name))
-                atomic_write(ROOT / 'tags.json', json.dumps(directory, indent=2) + '\n')
+                atomic_write(root() / 'tags.json', json.dumps(directory, indent=2) + '\n')
     return names
 
 
-@app.route('/p/<pid>/tags', methods=['GET', 'POST'])
+@routes.route('/p/<pid>/tags', methods=['GET', 'POST'])
 def project_tags(pid):
     path = project_dir(pid)
     if request.method == 'POST':
@@ -279,7 +336,7 @@ def project_tags(pid):
     return render_template('project_tags.html', p=summary(path), directory=tag_directory())
 
 
-@app.get('/')
+@routes.get('/')
 def index():
     projects = [summary(p) for p in project_paths()]
     projects.sort(key=lambda p: p['created'], reverse=True)
@@ -289,7 +346,7 @@ def index():
                            directory=tag_directory())
 
 
-@app.route('/new', methods=['GET', 'POST'])
+@routes.route('/new', methods=['GET', 'POST'])
 def new():
     if request.method == 'GET':
         return render_template('form.html', links=read_json(LINK_TEMPLATE), directory=tag_directory())
@@ -297,7 +354,7 @@ def new():
     slug = secure_filename(name).lower().replace('_', '-')
     slug = re.sub('[^a-z0-9-]', '', slug)[:48].strip('-') or 'project'
     pid = f'{slug}-{uuid4().hex[:8]}'
-    with TemporaryDirectory(dir=ROOT, prefix='.onboard-') as scratch:
+    with TemporaryDirectory(dir=root(), prefix='.onboard-') as scratch:
         path = Path(scratch) / pid
         path.mkdir()
         for folder in ['docs', 'notes', 'tasks', 'conversations']:
@@ -308,11 +365,11 @@ def new():
         bd(path / 'tasks', 'init', '--quiet', '--non-interactive', '--skip-hooks', '--skip-agents', '-p', 'task')
         atomic_write(path / 'project.json', json.dumps(dict(name=name, created=now(), tags=selected_tags())))
         save_snapshot(path, [])
-        path.rename(ROOT / pid)
+        path.rename(root() / pid)
     return redirect(url_for('project', pid=pid))
 
 
-@app.route('/p/<pid>/links', methods=['GET','POST'])
+@routes.route('/p/<pid>/links', methods=['GET','POST'])
 def links(pid):
     path = project_dir(pid)
     if request.method == 'POST':
@@ -328,7 +385,7 @@ def read_note(path):
     return dict(**json.loads(header.removeprefix('<!-- ').removesuffix(' -->')), body=body, id=path.stem)
 
 
-@app.get('/p/<pid>')
+@routes.get('/p/<pid>')
 def project(pid):
     path = project_dir(pid)
     tab = request.args.get('tab', 'notes')
@@ -358,7 +415,7 @@ def conversation_dir(path):
     return folder
 
 
-@app.get('/p/<pid>/conversations')
+@routes.get('/p/<pid>/conversations')
 def conversations(pid):
     path = project_dir(pid)
     query = request.args.get('q', '').strip()
@@ -376,7 +433,7 @@ def conversations(pid):
                            new_id=uuid4().hex)
 
 
-@app.route('/p/<pid>/conversations/<cid>', methods=['GET', 'POST'])
+@routes.route('/p/<pid>/conversations/<cid>', methods=['GET', 'POST'])
 def conversation(pid, cid):
     path = project_dir(pid)
     if not re.fullmatch('[a-f0-9]{32}', cid):
@@ -412,14 +469,14 @@ def conversation(pid, cid):
     return render_template('conversation.html', p=summary(path), chat=read_json(target), cid=cid)
 
 
-@app.post('/issues/ask-bob')
+@routes.post('/issues/ask-bob')
 def dashboard_bob():
     pid = project_dir(field('project', 120)).name
     return conversation(pid, field('cid', 32))
 
 
-@app.route('/p/<pid>/note', defaults={'nid':None}, methods=['GET','POST'])
-@app.route('/p/<pid>/note/<nid>', methods=['GET','POST'])
+@routes.route('/p/<pid>/note', defaults={'nid':None}, methods=['GET','POST'])
+@routes.route('/p/<pid>/note/<nid>', methods=['GET','POST'])
 def note(pid, nid):
     path = project_dir(pid)
     target = path/'notes'/f'{nid or uuid4().hex}.md'
@@ -438,7 +495,7 @@ def note(pid, nid):
     return render_template('note.html', p=summary(path), item=item)
 
 
-@app.post('/p/<pid>/docs')
+@routes.post('/p/<pid>/docs')
 def upload(pid):
     path = project_dir(pid)/'docs'
     file = request.files.get('file')
@@ -458,7 +515,7 @@ def upload(pid):
     return redirect(url_for('project', pid=pid, tab='documents'))
 
 
-@app.get('/p/<pid>/docs/<name>')
+@routes.get('/p/<pid>/docs/<name>')
 def download(pid, name):
     path = project_dir(pid)/'docs'
     if name.startswith('.') or (path/name).is_symlink():
@@ -466,7 +523,7 @@ def download(pid, name):
     return send_from_directory(path, name, as_attachment=True)
 
 
-@app.post('/p/<pid>/tasks')
+@routes.post('/p/<pid>/tasks')
 def task(pid):
     path = project_dir(pid)
     tid = request.form.get('close')
@@ -479,36 +536,32 @@ def task(pid):
     return redirect(url_for('project', pid=pid, tab='tasks'))
 
 
-@app.before_request
 def check_origin():
     origin = request.headers.get('Origin')
     if request.method == 'POST' and origin and origin != request.host_url.rstrip('/'):
         abort(403)
 
 
-@app.template_filter('md')
 def render_markdown(body):
     return markdown.render(body)
 
 
-@app.template_filter('date')
 def date(value):
     return datetime.fromisoformat(value).strftime('%b %d, %Y · %H:%M:%S UTC')
 
 
-@app.errorhandler(HTTPException)
 def error(exc):
     return render_template('error.html', exc=exc), exc.code
 
 
-@app.post('/issues/new')
+@routes.post('/issues/new')
 def new_issue():
     path = project_dir(field('project', 120))
     create_issue(path)
     return redirect(url_for('issues', project=path.name, status='open'))
 
 
-@app.post('/issues/sync')
+@routes.post('/issues/sync')
 def sync_issues():
     selected = request.form.get('project', '')
     paths = [project_dir(selected)] if selected else project_paths()
@@ -518,7 +571,7 @@ def sync_issues():
     return redirect(url_for('issues', project=selected, status=request.form.get('status', '')))
 
 
-@app.get('/issues')
+@routes.get('/issues')
 def issues():
     start_sync_worker()
     rows, failed, pending, stamps = [], [], [], []
@@ -529,7 +582,7 @@ def issues():
     for p in projects:
         if selected and selected != p['id']:
             continue
-        snapshot = issue_snapshot(ROOT / p['id'])
+        snapshot = issue_snapshot(root() / p['id'])
         if snapshot['failed']:
             failed.append(p['name'])
         elif not snapshot['synced']:
@@ -547,3 +600,19 @@ def issues():
                            new_chat_id=uuid4().hex,
                            pending=pending, oldest_sync=min(stamps, default=None), status=status,
                            statuses=['open', 'in_progress', *sorted(statuses - {'open', 'in_progress'})])
+
+
+def create_app(settings=None):
+    settings = settings or Settings.from_env()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    app = Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
+    app.config['CHARTER'] = settings
+    app.extensions['charter_sync'] = SyncWorker(settings.sync_seconds)
+    routes.register(app)
+    app.before_request(check_origin)
+    app.add_template_filter(render_markdown, 'md')
+    app.add_template_filter(date, 'date')
+    app.register_error_handler(HTTPException, error)
+    app.cli.command('configure-trackers')(configure_trackers)
+    return app

@@ -12,7 +12,7 @@ With Beads 1.3.0 and Python 3.10+ installed, run from the checkout:
 docker compose stop charter
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket app:app
+.venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket 'app:create_app()'
 ```
 
 The native app defaults to `./data`. Set `CHARTER_DATA` to use a different host directory. Open [Charter on localhost](http://localhost:8080). To stop a foreground server, press Ctrl-C. If started with `--daemon --pid .venv/charter-web.pid`, run `kill "$(cat .venv/charter-web.pid)"` from the checkout.

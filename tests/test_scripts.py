@@ -1,8 +1,8 @@
 """Run the end-to-end scripts under pytest.
 
-Each script configures CHARTER_DATA and imports ``app`` at import time, so they
-need their own interpreter. Splitting them into per-behaviour tests follows the
-app-factory change.
+Each script is a long end-to-end flow that mutates shared state (PATH, a fake
+bob binary), so each runs in its own interpreter. Splitting them into
+per-behaviour tests can now use create_app(Settings(tmp_path)) fixtures.
 """
 import subprocess
 import sys
