@@ -176,6 +176,11 @@ Charter is a small Flask application with no database server and no JavaScript f
 
 See [`docs/development.md`](docs/development.md) for how the code is laid out, how tasks are synced, and how this repository tracks its own issues.
 
+## License
+
+Charter is licensed under the [Apache License 2.0](LICENSE). You may use, change and share it as long as you keep the
+license and the [`NOTICE`](NOTICE) file. The license also gives you an explicit patent grant from the contributors.
+
 ## Credits
 
-Icons are from [`@carbon/icons`](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) 11.93.0; its license is in [`static/icons/LICENSE`](static/icons/LICENSE). Task tracking is by [Beads](https://github.com/gastownhall/beads).
+Icons are from [`@carbon/icons`](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) 11.93.0 (Apache 2.0); its license is in [`static/icons/LICENSE`](static/icons/LICENSE). Task tracking is by [Beads](https://github.com/gastownhall/beads) (MIT), which the Docker image downloads at build time. Charter is built on [Flask](https://flask.palletsprojects.com/) (BSD-3-Clause), [gunicorn](https://gunicorn.org/) and [markdown-it-py](https://github.com/executablebooks/markdown-it-py) (MIT).
