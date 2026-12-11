@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from bob_client import AcpBob, BobError
+from bob_client import AcpBob, BobError, RpcError, describe_rpc_error, error_details
 
 FAKE = textwrap.dedent('''
     import json, os, sys, time
@@ -34,6 +34,15 @@ FAKE = textwrap.dedent('''
         else:
             if mode == 'hang':
                 time.sleep(30)
+            if mode in ('apikey', 'other_details', 'no_data'):
+                details = {'apikey': 'ApiKeyError: {"id":"harness","title":"Request Failed",'
+                                     '"description":"Invalid or expired API key."}',
+                           'other_details': 'RateLimitError:   slow\\n down'}.get(mode)
+                error = {'code': -32603, 'message': 'Internal error'}
+                if details:
+                    error['data'] = {'details': details}
+                emit(id=msg['id'], error=error)
+                continue
             if mode == 'garbage':
                 print('not json', flush=True)
                 continue
@@ -146,3 +155,76 @@ def test_child_process_is_always_reaped(bob, tmp_path, mode, kwargs):
 def test_missing_binary(tmp_path):
     with pytest.raises(BobError, match='could not start Bob Shell'):
         AcpBob(command=('definitely-not-installed-bob',)).reply(tmp_path, TURNS)
+
+
+# ---- credential and other Bob errors ---------------------------------------------------------------------
+
+SECRET = 'sk-test-9f8e7d6c5b4a'
+
+
+def test_rejected_env_key_says_how_to_fix_it_and_never_shows_the_key(bob, tmp_path, monkeypatch):
+    monkeypatch.setenv('BOB_API_KEY', SECRET)
+    with pytest.raises(BobError) as caught:
+        bob('apikey').reply(tmp_path, TURNS)
+    message = str(caught.value)
+    assert 'BOB_API_KEY' in message and 'Invalid or expired API key.' in message
+    assert 'Unset it' in message and 'Bob sign-in' in message
+    assert SECRET not in message and 'Internal error' not in message
+
+
+def test_rejected_login_without_an_env_key_says_to_sign_in(bob, tmp_path, monkeypatch):
+    monkeypatch.delenv('BOB_API_KEY', raising=False)
+    with pytest.raises(BobError) as caught:
+        bob('apikey').reply(tmp_path, TURNS)
+    message = str(caught.value)
+    assert 'Sign in again by running bob' in message and 'Invalid or expired API key.' in message
+    assert 'BOB_API_KEY' not in message
+
+
+def test_other_errors_include_bobs_details_on_one_line(bob, tmp_path):
+    with pytest.raises(BobError) as caught:
+        bob('other_details').reply(tmp_path, TURNS)
+    assert str(caught.value) == 'Bob declined session/prompt: Internal error (RateLimitError: slow down)'
+
+
+def test_errors_without_details_keep_the_plain_message(bob, tmp_path):
+    with pytest.raises(BobError) as caught:
+        bob('no_data').reply(tmp_path, TURNS)
+    assert str(caught.value) == 'Bob declined session/prompt: Internal error'
+
+
+def test_full_error_is_logged_for_the_operator(bob, tmp_path, caplog):
+    with caplog.at_level('WARNING', logger='charter.bob'), pytest.raises(BobError):
+        bob('apikey').reply(tmp_path, TURNS)
+    assert 'session/prompt' in caplog.text and '-32603' in caplog.text and 'Invalid or expired API key.' in caplog.text
+
+
+@pytest.mark.parametrize('data, expected', [
+    (None, ''), ('text', ''), ([], ''), ({}, ''), ({'details': None}, ''),
+    ({'details': 'plain failure'}, 'plain failure'),
+    ({'details': 'X: {"description": "from json", "title": "t"}'}, 'from json'),
+    ({'details': 'X: {"title": "only title"}'}, 'only title'),
+    ({'details': 'X: {not json at all'}, 'X: {not json at all'),
+    ({'details': 'X: {"other": 1}'}, 'X: {"other": 1}'),
+    ({'details': 'a\n  b\t c'}, 'a b c'),
+])
+def test_error_details_shapes(data, expected):
+    assert error_details(data) == expected
+
+
+def test_error_details_are_truncated():
+    text = error_details({'details': 'x' * 1000}, limit=50)
+    assert len(text) == 50 and text.endswith('…')
+
+
+@pytest.mark.parametrize('details', ['ApiKeyError: nope', 'apikey missing', 'Invalid API key', 'API_KEY rejected'])
+def test_credential_errors_are_recognised_in_several_spellings(details):
+    exc = RpcError('session/prompt', 'Internal error', -32603, {'details': details})
+    assert 'rejected' in describe_rpc_error(exc, environ={}) and 'Internal error' not in describe_rpc_error(exc, {})
+
+
+def test_describe_uses_the_given_environment_not_the_process_one(monkeypatch):
+    monkeypatch.setenv('BOB_API_KEY', SECRET)
+    exc = RpcError('session/prompt', 'Internal error', -32603, {'details': 'ApiKeyError: x'})
+    assert 'BOB_API_KEY' not in describe_rpc_error(exc, environ={})
+    assert 'BOB_API_KEY' in describe_rpc_error(exc, environ={'BOB_API_KEY': SECRET})

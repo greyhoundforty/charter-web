@@ -8,10 +8,14 @@ Three layers, each usable and testable on its own:
 """
 import asyncio
 import json
+import logging
+import os
 
 from errors import AssistantError
 
 DEFAULT_HISTORY_CHARS = 24_000
+API_KEY_VARIABLE = 'BOB_API_KEY'
+log = logging.getLogger('charter.bob')
 
 
 class BobError(AssistantError):
@@ -21,9 +25,11 @@ class BobError(AssistantError):
 class RpcError(Exception):
     """The peer answered a request with a JSON-RPC error."""
 
-    def __init__(self, method, message):
+    def __init__(self, method, message, code=None, data=None):
         super().__init__(message)
         self.method = method
+        self.code = code
+        self.data = data
 
 
 class RpcClosed(Exception):
@@ -67,7 +73,8 @@ class JsonRpcPipe:
                     on_notification(msg['method'], msg.get('params', {}))
             elif msg.get('id') == number:
                 if 'error' in msg:
-                    raise RpcError(method, msg['error'].get('message', 'Unknown error'))
+                    error = msg['error']
+                    raise RpcError(method, error.get('message', 'Unknown error'), error.get('code'), error.get('data'))
                 return msg['result']
         raise RpcClosed()
 
@@ -111,6 +118,45 @@ def build_prompt(turns, max_chars=DEFAULT_HISTORY_CHARS):
     return f'{label}:\n{json.dumps(kept, ensure_ascii=False)}\n\nCurrent question:\n{question}'
 
 
+def error_details(data, limit=300):
+    """One readable line from a JSON-RPC error's ``data.details``, or ''.
+
+    Bob reports e.g. ``ApiKeyError: {"id": "harness", "description": "Invalid or expired API key."}``;
+    the JSON part is unwrapped to its description.
+    """
+    raw = str(data.get('details') or '') if isinstance(data, dict) else ''
+    start = raw.find('{')
+    if start >= 0:
+        try:
+            parsed = json.loads(raw[start:])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and (parsed.get('description') or parsed.get('title')):
+            raw = str(parsed.get('description') or parsed.get('title'))
+    text = ' '.join(raw.split())
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def describe_rpc_error(exc, environ=None):
+    """The message shown to the user when Bob answers a request with an error.
+
+    Credential failures say how to fix them. The value of BOB_API_KEY is never included.
+    """
+    environ = os.environ if environ is None else environ
+    details = error_details(exc.data)
+    raw = str(exc.data.get('details') or '') if isinstance(exc.data, dict) else ''
+    if 'apikey' in raw.lower().replace(' ', '').replace('_', '') or 'api key' in raw.lower():
+        reason = f' ({details})' if details else ''
+        if environ.get(API_KEY_VARIABLE):
+            return (f'Bob rejected the API key in the {API_KEY_VARIABLE} environment variable{reason}. '
+                    f'It overrides your Bob sign-in. Unset it before starting Charter to use that sign-in, '
+                    f'or replace it with a valid key, then restart Charter.')
+        return (f'Bob rejected its credentials{reason}. Sign in again by running bob in a terminal, '
+                f'then send the question again.')
+    message = f'Bob declined {exc.method}: {exc}'
+    return f'{message} ({details})' if details else message
+
+
 class AcpBob:
     """Answers one turn per call by starting ``bob acp`` in the project directory."""
 
@@ -139,7 +185,8 @@ class AcpBob:
             raise BobError(f'Bob took longer than {self.timeout} seconds. '
                            'You can send a follow-up to try again.') from exc
         except RpcError as exc:
-            raise BobError(f'Bob declined {exc.method}: {exc}') from exc
+            log.warning('Bob answered %s with error %s: %s %s', exc.method, exc.code, exc, error_details(exc.data))
+            raise BobError(describe_rpc_error(exc)) from exc
         except RpcClosed as exc:
             raise BobError('Bob Shell exited before completing the reply. '
                            'Check your Bob sign-in and project trust.') from exc

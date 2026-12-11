@@ -142,3 +142,19 @@ Open **Ask Bob** on the Issues dashboard and choose a project, or open **Bob cha
 Each conversation is a timestamped JSON file under `data/PROJECT_DIRECTORY/conversations/`. Include this directory in project backups. History remains readable independently of Bob. Each Send starts a local `bob acp` process with the selected project as its workspace and supplies the earlier questions and replies from that conversation, newest first up to about 24,000 characters. When older turns are left out, the prompt says how many. Charter requests Ask mode and declines interactive tool approvals.
 
 For live replies, the Charter server needs IBM Bob Shell on its PATH, a signed-in Bob user, and a trusted project workspace. Launch Bob interactively in the project directory to complete sign-in and review workspace trust. On macOS use the native Charter process to access your local installation. The stock Docker image supports viewing saved chats and requires its own Bob installation and configuration to send prompts.
+
+### Bob troubleshooting
+
+A failed turn is saved with the reason. Charter shows Bob's own details, and the server log has the full error.
+
+- **"Bob rejected the API key in the BOB_API_KEY environment variable"**: Bob uses `BOB_API_KEY` in preference to your Bob sign-in, and the server inherits it from the shell that started it. If the key is stale, every question fails even though `bob` works in your terminal. Start the server without it, or replace the key, then restart Charter:
+
+  ```sh
+  env -u BOB_API_KEY .venv/bin/gunicorn --daemon --pid .venv/charter-web.pid --log-file .venv/charter-web.log \
+    --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
+  ```
+
+  To fix it for good, remove or refresh the variable where your shell sets it.
+- **"Bob rejected its credentials ... Sign in again"**: run `bob` in a terminal and complete the sign-in, then send the question again. No restart is needed.
+- **"Charter could not start Bob Shell"**: `bob` is not on the server's `PATH`. Start the server from a shell where `bob --version` works.
+
