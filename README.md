@@ -97,7 +97,19 @@ docker compose run --rm charter flask --app app configure-trackers
 docker compose up -d
 ```
 
-The migration command preserves explicit project roles. Development issues for Charter itself use the repository's separate Beads workspace. To restore its exported issue history on a fresh clone, use `bd init --from-jsonl --prefix charter`.
+The migration command preserves explicit project roles. Development issues for Charter itself use the repository's separate Beads workspace in `.beads/`, not the per-project trackers under `data/`.
+
+### Charter's own issues
+
+The issue database is stored in this GitHub repository under the hidden ref `refs/dolt/data` (plus a `__dolt_remote_info__` branch). It does not appear in the checkout. `.beads/config.yaml` records the remote as `sync.remote`.
+
+```sh
+bd bootstrap     # on a fresh clone: restore the database from GitHub
+bd sync          # pull, check for conflicts, and push
+bd dolt push     # publish after you finish work; nothing pushes automatically
+```
+
+`.beads/issues.jsonl` is a readable export of the same issues. `bd bootstrap` falls back to it when no Dolt data is found, and `bd init --from-jsonl --prefix charter` restores from it directly. Refresh it with `bd export -o .beads/issues.jsonl` and commit the result. Leave the `__dolt_remote_info__` branch alone, and do not commit `.beads/embeddeddolt/`.
 
 ## Delete a project
 
