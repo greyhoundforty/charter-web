@@ -4,7 +4,7 @@ Each conversation is ``<project>/conversations/<id>.json`` holding ``turns`` and
 """
 import fcntl
 import logging
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from errors import AssistantError, Conflict, NotFound, ValidationError
 from ids import is_hex32
@@ -50,6 +50,26 @@ class ChatRepo:
                 found.append(dict(id=file.stem, title=questions[0], match=match, updated=chat['updated']))
         found.sort(key=lambda chat: chat['updated'], reverse=True)
         return found
+
+    @contextmanager
+    def quiesced(self, project):
+        """Hold every existing conversation lock of the project, or raise Conflict if Bob is answering one.
+
+        Used while a project is removed: no reply can start, or be in flight, until the block exits.
+        """
+        folder = project / 'conversations'
+        locks = [] if folder.is_symlink() or not folder.is_dir() else sorted(folder.glob('.*.lock'))
+        with ExitStack() as stack:
+            for lock_file in locks:
+                if lock_file.is_symlink():
+                    continue
+                handle = stack.enter_context(lock_file.open('a'))
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Conflict('Bob is answering a conversation in this project. '
+                                   'Wait for the reply, then try again.') from None
+            yield
 
     @contextmanager
     def exclusive(self, project, cid):

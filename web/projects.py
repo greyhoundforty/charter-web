@@ -10,9 +10,20 @@ from werkzeug.utils import secure_filename
 
 from errors import Conflict, NotFound
 from storage import JsonDoc, now, read_json
-from web.common import field, http_url, issue_snapshots, issue_tracker, project_dir, project_paths, root, summary
+from web.common import (
+    chat_service,
+    field,
+    http_url,
+    issue_snapshots,
+    issue_tracker,
+    project_dir,
+    project_paths,
+    root,
+    summary,
+)
 from web.notes import read_note
 from web.tags import selected_tags, tag_directory
+from workspace import delete_project, project_stats
 
 bp = Blueprint('projects', __name__)
 LINK_TEMPLATE = Path(__file__).resolve().parents[1] / 'seed/links.json'
@@ -109,3 +120,12 @@ def edit_tags(pid):
             meta['tags'] = names
         return redirect(url_for('projects.show', pid=pid))
     return render_template('project_tags.html', p=summary(path), directory=tag_directory())
+
+
+@bp.route('/p/<slug:pid>/delete', methods=['GET', 'POST'])
+def delete(pid):
+    path = project_dir(pid)
+    if request.method == 'POST':
+        delete_project(path, chat_service().repo)
+        return redirect(url_for('projects.index'))
+    return render_template('project_delete.html', p=summary(path), stats=project_stats(path, issue_snapshots()))

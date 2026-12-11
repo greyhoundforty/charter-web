@@ -12,6 +12,9 @@ from bob_client import AcpBob
 from chats import ChatRepo, ChatService
 from ids import register as register_converters
 from web.common import project_paths
+from workspace import sweep_deleted
+
+LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 
 
 @dataclass(frozen=True)
@@ -20,10 +23,14 @@ class Settings:
     sync_seconds: int = 300
     max_upload: int = 25 * 1024 * 1024
     background_sync: bool = False  # the server entry point (wsgi.py) turns this on
+    allowed_hosts: tuple = LOCAL_HOSTS
 
     @classmethod
     def from_env(cls, **overrides):
-        return cls(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve(), **overrides)
+        extra = tuple(h.strip().lower() for h in os.getenv('CHARTER_ALLOWED_HOSTS', '').split(',') if h.strip())
+        settings = dict(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve(),
+                        allowed_hosts=LOCAL_HOSTS + extra)
+        return cls(**{**settings, **overrides})
 
 
 def configure_trackers(data_dir):
@@ -36,6 +43,7 @@ def configure_trackers(data_dir):
 def create_app(settings=None, tracker=None, assistant=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    sweep_deleted(settings.data_dir)
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings

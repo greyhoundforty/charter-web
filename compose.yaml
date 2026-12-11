@@ -7,6 +7,8 @@ services:
         CHARTER_GID: ${CHARTER_GID:-1000}
     ports:
       - "127.0.0.1:${CHARTER_PORT:-8080}:8080"
+    environment:
+      CHARTER_ALLOWED_HOSTS: ${CHARTER_ALLOWED_HOSTS:-}
     volumes:
       - type: bind
         source: ${CHARTER_PROJECTS_DIR:-./data}

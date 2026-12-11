@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% block title %}Delete {{p.name}}{% endblock %}{% block crumb %}<a href="/">Projects</a> / <a href="{{url_for('projects.show',pid=p.id)}}">{{p.name}}</a> / Delete{% endblock %}
+{% block content %}<h1>Delete “{{p.name}}”?</h1>
+<section class="panel danger-zone">
+  <p>This permanently deletes the project folder and everything in it. It cannot be undone.</p>
+  <ul>
+    <li>{{stats.notes}} note{{'' if stats.notes==1 else 's'}}</li>
+    <li>{{stats.documents}} uploaded document{{'' if stats.documents==1 else 's'}}</li>
+    <li>{{stats.conversations}} Bob conversation{{'' if stats.conversations==1 else 's'}}</li>
+    <li>{{stats.issues}} task{{'' if stats.issues==1 else 's'}} in its issue tracker</li>
+  </ul>
+  <p>Resource tags are shared across projects and are kept.</p>
+  <form method="post" class="actions"><button class="danger">Delete project permanently</button><a href="{{url_for('projects.show',pid=p.id)}}">Cancel</a></form>
+</section>
+{% endblock %}

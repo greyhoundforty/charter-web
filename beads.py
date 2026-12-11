@@ -112,17 +112,22 @@ class IssueSyncer:
 
     def sync(self, project, requested):
         """Refresh one project unless a sync at or after ``requested`` already ran."""
-        with lock(project, '.issue-sync.lock'):
-            snapshot = self.snapshots.read(project)
-            if snapshot['attempted'] >= requested:
-                return
-            try:
-                items = self.tracker.list_all(project)
-            except (TrackerUnavailable, subprocess.TimeoutExpired, OSError, ValueError):
-                self.log.exception('Issue sync failed for %s', project.name)
-                self.snapshots.mark_failed(project, snapshot)
-            else:
-                self.snapshots.save(project, items)
+        try:
+            with lock(project, '.issue-sync.lock'):
+                snapshot = self.snapshots.read(project)
+                if snapshot['attempted'] >= requested:
+                    return
+                try:
+                    items = self.tracker.list_all(project)
+                except (TrackerUnavailable, subprocess.TimeoutExpired, OSError, ValueError):
+                    if project.is_dir():
+                        self.log.exception('Issue sync failed for %s', project.name)
+                        self.snapshots.mark_failed(project, snapshot)
+                else:
+                    self.snapshots.save(project, items)
+        except FileNotFoundError:
+            if project.is_dir():
+                raise            # a real error; only a project deleted mid-sync is ignored
 
     def sync_all(self, projects, requested):
         futures = [self._pool.submit(self.sync, project, requested) for project in projects]

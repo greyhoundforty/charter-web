@@ -1,7 +1,8 @@
 """The web layer: one blueprint per capability, plus request hooks, template filters and error pages."""
 from datetime import datetime
+from urllib.parse import urlsplit
 
-from flask import render_template, request
+from flask import current_app, render_template, request
 from markdown_it import MarkdownIt
 from werkzeug.exceptions import HTTPException, default_exceptions
 
@@ -9,6 +10,16 @@ from errors import DomainError, Forbidden
 from web import conversations, docs, issues, notes, projects, tags
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
+
+
+def check_host():
+    """Refuse requests whose Host header is not one of ours, which blocks DNS-rebinding attacks.
+
+    A rebinding page sends a matching Host and Origin of its own domain, so the Origin check alone cannot see it.
+    """
+    host = urlsplit('//' + request.host).hostname or ''
+    if host.lower() not in current_app.config['CHARTER'].allowed_hosts:
+        raise Forbidden('This host name is not allowed. To use it, add it to CHARTER_ALLOWED_HOSTS.')
 
 
 def check_origin():
@@ -36,6 +47,7 @@ def domain_error(exc):
 def register(app):
     for module in (projects, tags, notes, docs, issues, conversations):
         app.register_blueprint(module.bp)
+    app.before_request(check_host)
     app.before_request(check_origin)
     app.add_template_filter(render_markdown, 'md')
     app.add_template_filter(date, 'date')

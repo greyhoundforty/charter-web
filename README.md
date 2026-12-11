@@ -29,6 +29,16 @@ kill "$(cat .venv/charter-web.pid)"
 
 Always start the server as `wsgi:app`. It enables the background issue sync, which `app:create_app()` does not. Do not use `--preload`: the sync thread would start in the master process and not survive the fork. The log file records tracebacks for 500 errors. With Docker Compose, rebuild instead: `docker compose up --build -d`.
 
+### Host names
+
+Charter answers only requests addressed to `localhost`, `127.0.0.1` or `::1`. This stops a web page you visit from using DNS rebinding to reach the app on your machine and read or delete projects. To open Charter under another name, such as a LAN or Tailscale host name, list it before starting the server:
+
+```sh
+CHARTER_ALLOWED_HOSTS=charter.lan,laptop.local .venv/bin/gunicorn ... wsgi:app
+```
+
+A request to any other name gets a 403 that names this variable. With Docker Compose, set `CHARTER_ALLOWED_HOSTS` in your environment or `.env` file.
+
 ## Run with Docker Compose
 
 On Linux, use a local bind mount for direct host and container access. On a Mac using Colima with SSHFS, run the native command above for host-side Beads access.
@@ -88,6 +98,12 @@ docker compose up -d
 ```
 
 The migration command preserves explicit project roles. Development issues for Charter itself use the repository's separate Beads workspace. To restore its exported issue history on a fresh clone, use `bd init --from-jsonl --prefix charter`.
+
+## Delete a project
+
+Open the project and choose **Delete this project…** at the bottom of the page. The confirmation page lists the notes, documents, Bob conversations and tasks that will be removed. Choosing **Delete project permanently** removes the project's whole folder, including its Beads tracker. Nothing is kept in a trash folder, so this cannot be undone. Resource tags are shared and stay. Charter refuses while Bob is answering one of the project's conversations; try again when the reply arrives.
+
+The folder is first renamed to a hidden `.deleting-NAME-xxxxxxxx` name, so the project leaves every list at once, and then removed. If the removal fails part way, Charter says so and names the leftover folder in the data directory, which is safe to delete by hand. Symlinks inside a project are removed, never followed.
 
 ## Verification
 
