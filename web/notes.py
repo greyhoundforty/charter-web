@@ -31,6 +31,6 @@ def edit(pid, nid):
             stamp = now()
             meta = dict(title=field('title', 200), created=item.get('created', stamp), updated=stamp)
             body = request.form.get('body', '').replace('\r\n', '\n')
-            atomic_write(target, '<!-- '+json.dumps(meta).replace('-->', r'-->')+' -->\n\n'+body)
+            atomic_write(target, '<!-- '+json.dumps(meta).replace('-->', r'--\u003e')+' -->\n\n'+body)
             return redirect(url_for('projects.show', pid=pid))
     return render_template('note.html', p=summary(path), item=item)
