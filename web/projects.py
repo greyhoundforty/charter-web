@@ -8,6 +8,7 @@ from uuid import uuid4
 from flask import Blueprint, redirect, render_template, request, url_for
 from werkzeug.utils import secure_filename
 
+from engagements import calendar_context
 from errors import Conflict, NotFound
 from storage import JsonDoc, now, read_json
 from web.common import (
@@ -73,6 +74,7 @@ def show(pid):
     tab = request.args.get('tab', 'notes')
     data = []
     snapshot = None
+    cal = None
     if tab == 'notes':
         data = note_repo().list(path)
     elif tab == 'documents':
@@ -81,10 +83,13 @@ def show(pid):
     elif tab == 'tasks':
         snapshot = issue_snapshots().read(path)
         data = snapshot['items']
+    elif tab == 'engagements':
+        snapshot = issue_snapshots().read(path)
+        cal = calendar_context(snapshot['items'], request.args.get('month'), request.args.get('day'))
     else:
         raise NotFound()
     return render_template('project.html', p=summary(path), tab=tab, items=data, snapshot=snapshot,
-                           directory=tag_directory())
+                           directory=tag_directory(), cal=cal)
 
 
 @bp.route('/p/<slug:pid>/links', methods=['GET', 'POST'])

@@ -113,6 +113,17 @@ bd dolt push     # publish after you finish work; nothing pushes automatically
 
 `.beads/issues.jsonl` is a readable export of the same issues. `bd bootstrap` falls back to it when no Dolt data is found, and `bd init --from-jsonl --prefix charter` restores from it directly. Refresh it with `bd export -o .beads/issues.jsonl` and commit the result. Leave the `__dolt_remote_info__` branch alone, and do not commit `.beads/embeddeddolt/`.
 
+## Engagements calendar
+
+Each project has an **Engagements** tab: its Beads tasks on a calendar, for a longer-term view of how often you are engaging with the client.
+
+- **What appears where.** An open task sits on its due date. A completed task sits on the day it was closed, so the calendar shows both what is planned and what has actually happened. Overdue tasks are red. Open tasks with no due date are listed under **Unscheduled tasks**.
+- **The numbers.** Last engagement, next scheduled, how many tasks are overdue, and how many were done in the last 90 days. Below them, a strip of the last 12 months shows done and planned counts for each month; months with nothing are greyed, so gaps stand out. Choose a month to open it, and use the arrows to move around.
+- **Putting a task on a day.** Choose a day to see its tasks. The form there adds a task with that date already filled in. Each planned task has a date field to move it and a button to take it off the calendar without deleting it. Unscheduled tasks have a date field and a **Schedule** button. The Tasks tab shows each task's due date.
+- **Dates from outside Charter.** The calendar reads the saved task list, so a due date set with `bd update TASK-ID --due 2026-12-20` appears after the next sync (use **Sync now** on the Tasks tab).
+
+Dates are calendar days in the server's time zone, which is the zone `bd` uses to read a date-only due date, so a task due on the 20th shows on the 20th. Docker containers run in UTC by default. With Docker Compose, set `CHARTER_TZ` (for example `CHARTER_TZ=America/New_York`) before starting. Choose your zone once: `bd` stores a date-only due date as a moment in the zone it ran in, so changing the zone later moves existing due dates by a day.
+
 ## Delete a project
 
 Open the project and choose **Delete this project…** at the bottom of the page. The confirmation page lists the notes, documents and tasks that will be removed. Choosing **Delete project permanently** removes the project's whole folder, including its Beads tracker. Nothing is kept in a trash folder, so this cannot be undone. Resource tags are shared and stay.

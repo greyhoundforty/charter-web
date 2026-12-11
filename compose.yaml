@@ -9,6 +9,7 @@ services:
       - "127.0.0.1:${CHARTER_PORT:-8080}:8080"
     environment:
       CHARTER_ALLOWED_HOSTS: ${CHARTER_ALLOWED_HOSTS:-}
+      TZ: ${CHARTER_TZ:-UTC}
     volumes:
       - type: bind
         source: ${CHARTER_PROJECTS_DIR:-./data}

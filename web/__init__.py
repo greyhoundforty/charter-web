@@ -5,6 +5,7 @@ from flask import current_app, render_template, request
 from markdown_it import MarkdownIt
 from werkzeug.exceptions import HTTPException, default_exceptions
 
+from engagements import local_day
 from errors import DomainError, Forbidden
 from storage import display_time
 from web import docs, issues, notes, projects, tags
@@ -36,6 +37,14 @@ def date(value):
     return display_time(value)
 
 
+def day(value):
+    """A task's due date as shown to people, in this machine's time zone. Blank for anything unreadable."""
+    try:
+        return local_day(value).strftime('%b %d, %Y')
+    except (ValueError, TypeError, AttributeError):
+        return ''
+
+
 def error(exc):
     return render_template('error.html', exc=exc), exc.code
 
@@ -51,5 +60,6 @@ def register(app):
     app.before_request(check_origin)
     app.add_template_filter(render_markdown, 'md')
     app.add_template_filter(date, 'date')
+    app.add_template_filter(day, 'day')
     app.register_error_handler(HTTPException, error)
     app.register_error_handler(DomainError, domain_error)

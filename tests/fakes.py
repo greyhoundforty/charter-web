@@ -20,12 +20,22 @@ class FakeTracker:
         self._check('list_all')
         return list(self.issues)
 
-    def create(self, project, title, priority):
+    def create(self, project, title, priority, due=None):
         self._check('create')
         issue = dict(id=f'task-{len(self.issues) + 1}', title=title, priority=int(priority), status='open',
                      created_at='2026-01-01')
+        if due:
+            issue['due_at'] = f'{due}T12:00:00Z'
         self.issues.append(issue)
         return issue
+
+    def set_due(self, project, issue_id, due):
+        self._check('set_due')
+        issue = next(i for i in self.issues if i['id'] == issue_id)
+        issue.pop('due_at', None)
+        if due:
+            issue['due_at'] = f'{due}T12:00:00Z'
+        return [dict(issue)]
 
     def close(self, project, issue_id):
         self._check('close')

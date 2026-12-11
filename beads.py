@@ -62,9 +62,15 @@ class BeadsCLI:
     def list_all(self, project):
         return json.loads(self.run(project, 'list', '--all', '--limit', '0', '--json')) or []
 
-    def create(self, project, title, priority):
-        return json.loads(self.run(project, 'create', '--type=task', '--priority=' + priority,
-                                   '--title=' + title, '--json'))
+    def create(self, project, title, priority, due=None):
+        args = ['create', '--type=task', '--priority=' + priority, '--title=' + title]
+        if due:
+            args.append('--due=' + due)
+        return json.loads(self.run(project, *args, '--json'))
+
+    def set_due(self, project, issue_id, due):
+        """Set a task's due date (``YYYY-MM-DD``), or clear it with None. Returns the updated issues."""
+        return json.loads(self.run(project, 'update', issue_id, '--due', due or '', '--json'))
 
     def close(self, project, issue_id):
         return json.loads(self.run(project, 'close', issue_id, '--json'))

@@ -145,3 +145,38 @@ def test_background_sync_is_opt_in(tmp_path, monkeypatch):
     monkeypatch.setenv('CHARTER_DATA', str(tmp_path))
     assert Settings.from_env().background_sync is False
     assert Settings.from_env(background_sync=True).background_sync is True
+
+
+# ---- due dates on the bd command line --------------------------------------------------------------------------
+
+class _Ran:
+    returncode, stdout, stderr = 0, '{"id": "task-1"}', ''
+
+
+@pytest.fixture
+def ran(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return _Ran()
+    monkeypatch.setattr('beads.subprocess.run', fake_run)
+    return calls
+
+
+def test_create_passes_a_due_date_only_when_there_is_one(ran, tmp_path):
+    from beads import BeadsCLI
+    cli = BeadsCLI()
+    cli.create(tmp_path, 'Plain', '2')
+    cli.create(tmp_path, 'Dated', '1', '2026-12-20')
+    assert not any(a.startswith('--due') for a in ran[0])
+    assert '--due=2026-12-20' in ran[1] and '--title=Dated' in ran[1] and ran[1][-1] == '--json'
+
+
+def test_set_due_sets_and_clears(ran, tmp_path):
+    from beads import BeadsCLI
+    cli = BeadsCLI()
+    cli.set_due(tmp_path, 'task-1', '2026-12-20')
+    cli.set_due(tmp_path, 'task-1', None)
+    assert ran[0][1:] == ['update', 'task-1', '--due', '2026-12-20', '--json']
+    assert ran[1][1:] == ['update', 'task-1', '--due', '', '--json']
