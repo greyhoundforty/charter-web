@@ -31,10 +31,6 @@ class TrackerUnavailable(DomainError):
     status = 503
 
 
-class AssistantError(Exception):
-    """The assistant could not produce a reply. The message is safe to show to the user."""
-
-
 class StorageError(DomainError):
     """The data directory could not be changed as requested."""
 

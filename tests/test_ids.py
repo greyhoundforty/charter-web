@@ -26,14 +26,5 @@ def project(client):
 
 def test_bad_ids_in_urls_404(client, project):
     assert client.get('/p/Bad_Slug').status_code == 404
-    assert client.get(f'/p/{project}/conversations/nothex').status_code == 404
     assert client.get(f'/p/{project}/note/nothex').status_code == 404
     assert client.post(f'/p/{project}/note/nothex', data={'title': 't'}).status_code == 404
-    assert client.get(f'/p/{project}/conversations/{"a" * 32}').status_code == 404   # valid id, no chat yet
-
-
-def test_form_supplied_chat_id_is_still_validated(client, project):
-    data = {'project': project, 'cid': '../evil', 'question': 'q', 'version': '0'}
-    response = client.post('/issues/ask-bob', data=data)
-    assert response.status_code == 404
-    assert not (client.application.config['CHARTER'].data_dir / project / 'evil.json').exists()

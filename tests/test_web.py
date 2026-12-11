@@ -39,7 +39,7 @@ def test_every_endpoint_used_by_a_template_exists(app):
 
 def test_endpoints_are_grouped_by_blueprint(app):
     assert {name.split('.')[0] for name in app.view_functions} - {'static'} == {
-        'projects', 'tags', 'notes', 'docs', 'issues', 'conversations'}
+        'projects', 'tags', 'notes', 'docs', 'issues'}
 
 
 def test_pages_render_with_shared_macros(client, pid):
@@ -49,7 +49,7 @@ def test_pages_render_with_shared_macros(client, pid):
     assert 'class="icon"' in home and 'https://example.org/s' in client.get(f'/p/{pid}').get_data(as_text=True)
     assert 'powervs' in home
     for url in (f'/p/{pid}?tab=tasks', f'/p/{pid}?tab=documents', f'/p/{pid}/links', f'/p/{pid}/tags', '/new',
-                '/tags', '/issues', f'/p/{pid}/note', f'/p/{pid}/conversations'):
+                '/tags', '/issues', f'/p/{pid}/note'):
         assert client.get(url).status_code == 200, url
 
 
@@ -85,7 +85,7 @@ def test_partial_matches_the_full_page_and_honours_filters(client, tracker, pid)
 
 def test_full_page_still_has_composers_sync_form_and_script(client, pid):
     page = client.get('/issues').get_data(as_text=True)
-    assert 'Ask Bob' in page and 'New issue' in page and 'Sync now' in page and 'issue-refresh.js' in page
+    assert 'Ask Bob' not in page and 'New issue' in page and 'Sync now' in page and 'issue-refresh.js' in page
     assert 'style="white-space' not in client.get('/issues').get_data(as_text=True)
 
 

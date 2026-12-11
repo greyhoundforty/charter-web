@@ -3,8 +3,6 @@
 !app.py
 !beads.py
 !wsgi.py
-!bob_client.py
-!chats.py
 !errors.py
 !storage.py
 !workspace.py

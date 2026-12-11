@@ -11,7 +11,6 @@ from werkzeug.utils import secure_filename
 from errors import Conflict, NotFound
 from storage import JsonDoc, now, read_json
 from web.common import (
-    chat_service,
     field,
     http_url,
     issue_snapshots,
@@ -57,7 +56,7 @@ def new():
     with TemporaryDirectory(dir=root(), prefix='.onboard-') as scratch:
         path = Path(scratch) / pid
         path.mkdir()
-        for folder in ['docs', 'notes', 'tasks', 'conversations']:
+        for folder in ['docs', 'notes', 'tasks']:
             (path / folder).mkdir()
         shutil.copyfile(LINK_TEMPLATE, path / 'links.json')
         links_from_form(JsonDoc(path / 'links.json'))
@@ -85,7 +84,7 @@ def show(pid):
     else:
         raise NotFound()
     return render_template('project.html', p=summary(path), tab=tab, items=data, snapshot=snapshot,
-                           directory=tag_directory(), chat_ids=chat_service().repo.ids(path) if tab == 'notes' else ())
+                           directory=tag_directory())
 
 
 @bp.route('/p/<slug:pid>/links', methods=['GET', 'POST'])
@@ -125,6 +124,6 @@ def edit_tags(pid):
 def delete(pid):
     path = project_dir(pid)
     if request.method == 'POST':
-        delete_project(path, chat_service().repo)
+        delete_project(path)
         return redirect(url_for('projects.index'))
     return render_template('project_delete.html', p=summary(path), stats=project_stats(path, issue_snapshots()))

@@ -7,7 +7,7 @@ from werkzeug.exceptions import HTTPException, default_exceptions
 
 from errors import DomainError, Forbidden
 from storage import display_time
-from web import conversations, docs, issues, notes, projects, tags
+from web import docs, issues, notes, projects, tags
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
@@ -45,7 +45,7 @@ def domain_error(exc):
 
 
 def register(app):
-    for module in (projects, tags, notes, docs, issues, conversations):
+    for module in (projects, tags, notes, docs, issues):
         app.register_blueprint(module.bp)
     app.before_request(check_host)
     app.before_request(check_origin)

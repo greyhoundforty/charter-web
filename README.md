@@ -63,9 +63,11 @@ project-name-xxxxxxxx/
   project.json       # Display name and creation timestamp
   links.json         # Copied from seed/links.json during onboarding
   docs/              # Uploaded documents
-  notes/             # Markdown files with title, ISO timestamps and optional Bob source in an HTML comment
+  notes/             # Markdown files with title and ISO timestamps in an HTML comment
   tasks/.beads/      # Independent embedded Dolt issue database
 ```
+
+Projects created by older versions may also contain a `conversations/` folder of saved Bob chats. Charter no longer reads or writes it. The files are left in place, so delete the folder if you do not want them.
 
 Edit `seed/links.json` and rebuild to change the link fields for future projects. Notes display UTC creation and update times. For a consistent backup, stop the service, finish any host-side Beads commands, and copy the entire host data directory including hidden files.
 
@@ -113,7 +115,7 @@ bd dolt push     # publish after you finish work; nothing pushes automatically
 
 ## Delete a project
 
-Open the project and choose **Delete this project…** at the bottom of the page. The confirmation page lists the notes, documents, Bob conversations and tasks that will be removed. Choosing **Delete project permanently** removes the project's whole folder, including its Beads tracker. Nothing is kept in a trash folder, so this cannot be undone. Resource tags are shared and stay. Charter refuses while Bob is answering one of the project's conversations; try again when the reply arrives.
+Open the project and choose **Delete this project…** at the bottom of the page. The confirmation page lists the notes, documents and tasks that will be removed. Choosing **Delete project permanently** removes the project's whole folder, including its Beads tracker. Nothing is kept in a trash folder, so this cannot be undone. Resource tags are shared and stay.
 
 The folder is first renamed to a hidden `.deleting-NAME-xxxxxxxx` name, so the project leaves every list at once, and then removed. If the removal fails part way, Charter says so and names the leftover folder in the data directory, which is safe to delete by hand. Symlinks inside a project are removed, never followed.
 
@@ -134,33 +136,3 @@ To run natively, install the dev tools and run pytest and ruff (needs `bd` on PA
 ```
 
 Icons are from `@carbon/icons` 11.93.0. Its license is included in `static/icons/LICENSE`.
-
-## Project conversations with Bob
-
-Open **Ask Bob** on the Issues dashboard and choose a project, or open **Bob chats** within the project. Charter saves the question before starting Bob and records the reply or failure in the same conversation. Search any past question in the project’s Bob chats, open the thread, and send a follow-up.
-
-Each conversation is a timestamped JSON file under `data/PROJECT_DIRECTORY/conversations/`. Include this directory in project backups. History remains readable independently of Bob. Each Send starts a local `bob acp` process with the selected project as its workspace and supplies the earlier questions and replies from that conversation, newest first up to about 24,000 characters. When older turns are left out, the prompt says how many. Charter requests Ask mode and declines interactive tool approvals.
-
-For live replies, the Charter server needs IBM Bob Shell on its PATH, a signed-in Bob user, and a trusted project workspace. Launch Bob interactively in the project directory to complete sign-in and review workspace trust. On macOS use the native Charter process to access your local installation. The stock Docker image supports viewing saved chats and requires its own Bob installation and configuration to send prompts.
-
-### Saving Bob's answers as notes
-
-Under each Bob reply, **Save as note** opens the note editor with the title set to the first line of the question that produced the reply and the body set to Bob's reply, unchanged. Edit it, for example to drop an opening "Let me look that up", and choose **Save note**. Nothing is saved until you do. **Save conversation as note**, at the top of a chat, does the same for the whole conversation as a Markdown transcript. Replies and questions are quoted as written, and turns that failed are left out.
-
-A note saved this way records where it came from in its header, `"source": {"conversation": "<id>", "turn": 0}`, with no `turn` for a whole conversation. The note shows a **From Bob chat** link back to the conversation. The conversation marks each reply and the conversation itself with **Saved as** links to the notes made from them. Editing a note keeps its source. The note is an independent copy: later edits to it do not change the chat, and the chat is never changed by saving. You can save the same reply more than once.
-
-### Bob troubleshooting
-
-A failed turn is saved with the reason. Charter shows Bob's own details, and the server log has the full error.
-
-- **"Bob rejected the API key in the BOB_API_KEY environment variable"**: Bob uses `BOB_API_KEY` in preference to your Bob sign-in, and the server inherits it from the shell that started it. If the key is stale, every question fails even though `bob` works in your terminal. Start the server without it, or replace the key, then restart Charter:
-
-  ```sh
-  env -u BOB_API_KEY .venv/bin/gunicorn --daemon --pid .venv/charter-web.pid --log-file .venv/charter-web.log \
-    --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
-  ```
-
-  To fix it for good, remove or refresh the variable where your shell sets it.
-- **"Bob rejected its credentials ... Sign in again"**: run `bob` in a terminal and complete the sign-in, then send the question again. No restart is needed.
-- **"Charter could not start Bob Shell"**: `bob` is not on the server's `PATH`. Start the server from a shell where `bob --version` works.
-

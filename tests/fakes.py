@@ -32,19 +32,3 @@ class FakeTracker:
         issue = next(i for i in self.issues if i['id'] == issue_id)
         issue['status'] = 'closed'
         return [issue]
-
-
-class FakeAssistant:
-    def __init__(self):
-        self.calls = []
-        self.error = None
-        self.on_reply = None
-        self.text = None            # a canned reply; by default 'answer N'
-
-    def reply(self, workspace, turns):
-        self.calls.append([dict(t) for t in turns])
-        if self.on_reply:
-            self.on_reply()
-        if self.error:
-            raise self.error
-        return self.text if self.text is not None else f'answer {len(turns)}'

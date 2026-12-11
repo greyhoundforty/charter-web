@@ -5,7 +5,6 @@ import time
 from uuid import uuid4
 
 from errors import NotFound, StorageError
-from ids import is_hex32
 from storage import lock
 
 log = logging.getLogger('charter.workspace')
@@ -20,7 +19,6 @@ def project_stats(path, snapshots):
     """What deleting this project would remove, for the confirmation page."""
     issues = [i for i in snapshots.read(path)['items'] if i.get('status') != 'tombstone']
     return dict(notes=len(_files(path / 'notes', '*.md')), documents=len(_files(path / 'docs')),
-                conversations=len([f for f in _files(path / 'conversations', '*.json') if is_hex32(f.stem)]),
                 issues=len(issues))
 
 
@@ -33,16 +31,15 @@ def _remove_tree(trash):
         shutil.rmtree(trash)
 
 
-def delete_project(path, chats):
-    """Permanently remove a project folder: its notes, documents, conversations and task tracker.
+def delete_project(path):
+    """Permanently remove a project folder: its notes, documents and task tracker.
 
-    While Bob cannot start or finish a reply and no sync is writing, the folder is renamed to a hidden
-    ``.deleting-*`` name, so the project leaves every listing at once. Then the tree is removed. Symlinks inside
-    the project are unlinked, never followed. Raises Conflict if Bob is answering one of its conversations.
+    While no sync is writing, the folder is renamed to a hidden ``.deleting-*`` name, so the project leaves every
+    listing at once. Then the tree is removed. Symlinks inside the project are unlinked, never followed.
     """
     trash = path.with_name(f'{TRASH_PREFIX}{path.name}-{uuid4().hex[:8]}')
     try:
-        with chats.quiesced(path), lock(path, '.issue-sync.lock'), lock(path):
+        with lock(path, '.issue-sync.lock'), lock(path):
             path.rename(trash)
     except FileNotFoundError:
         raise NotFound() from None            # deleted by someone else a moment ago

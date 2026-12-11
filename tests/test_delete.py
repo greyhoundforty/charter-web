@@ -1,6 +1,5 @@
 import json
 import os
-import threading
 import time
 
 import pytest
@@ -9,16 +8,13 @@ from fakes import FakeTracker
 import workspace
 from app import Settings, create_app
 from beads import IssueSnapshots, IssueSyncer
-from chats import ChatRepo
-from errors import Conflict, NotFound, StorageError
+from errors import NotFound, StorageError
 from web.common import project_paths
-
-CID = 'a' * 32
 
 
 def make_project(data_dir, name, **files):
     path = data_dir / name
-    for folder in ('docs', 'notes', 'tasks', 'conversations'):
+    for folder in ('docs', 'notes', 'tasks'):
         (path / folder).mkdir(parents=True)
     (path / 'project.json').write_text(json.dumps({'name': name, 'created': '2026-01-01T00:00:00Z'}))
     (path / 'links.json').write_text('{}')
@@ -42,7 +38,7 @@ def test_delete_removes_only_that_project(data):
     keep = make_project(data, 'keep', **{'notes/n.md': 'x'})
     gone = make_project(data, 'gone', **{'notes/n.md': 'x', 'docs/d.txt': 'y'})
     (data / 'tags.json').write_text('{"powervs": "https://example.org"}')
-    workspace.delete_project(gone, ChatRepo())
+    workspace.delete_project(gone)
     assert not gone.exists() and leftovers(data) == []
     assert (keep / 'notes/n.md').read_text() == 'x'
     assert (data / 'tags.json').read_text() == '{"powervs": "https://example.org"}'
@@ -59,50 +55,10 @@ def test_symlinks_inside_a_project_are_never_followed(data, tmp_path_factory):
     (project / 'notes' / 'link-to-dir').symlink_to(outside / 'folder')
     (project / 'tasks').rmdir()
     (project / 'tasks').symlink_to(outside / 'folder')       # a whole top-level folder that is a link
-    workspace.delete_project(project, ChatRepo())
+    workspace.delete_project(project)
     assert not project.exists()
     assert (outside / 'precious.txt').read_text() == 'keep me'
     assert (outside / 'folder' / 'inner.txt').read_text() == 'keep me too'
-
-
-def test_refuses_while_a_conversation_is_being_answered(data):
-    project = make_project(data, 'p')
-    repo = ChatRepo()
-    held, release = threading.Event(), threading.Event()
-
-    def hold():
-        with repo.exclusive(project, CID):
-            held.set()
-            release.wait(5)
-    thread = threading.Thread(target=hold)
-    thread.start()
-    try:
-        assert held.wait(5)
-        with pytest.raises(Conflict, match='Bob is answering'), repo.quiesced(project):
-            pass
-        with pytest.raises(Conflict, match='Bob is answering'):
-            workspace.delete_project(project, repo)
-        assert (project / 'project.json').exists() and leftovers(data) == []
-    finally:
-        release.set()
-        thread.join(5)
-    with repo.quiesced(project):
-        pass
-    workspace.delete_project(project, repo)
-    assert not project.exists()
-
-
-def test_idle_lock_files_do_not_count_as_busy(data):
-    project = make_project(data, 'p', **{f'conversations/.{CID}.lock': ''})
-    with ChatRepo().quiesced(project), ChatRepo().quiesced(data / 'missing'):
-        pass
-
-
-def test_no_reply_can_start_while_the_project_is_being_removed(data):
-    project = make_project(data, 'p', **{f'conversations/.{CID}.lock': ''})
-    repo = ChatRepo()
-    with repo.quiesced(project), pytest.raises(Conflict, match='is answering'), repo.exclusive(project, CID):
-        pass
 
 
 def test_a_transient_removal_failure_is_retried(data, monkeypatch):
@@ -116,7 +72,7 @@ def test_a_transient_removal_failure_is_retried(data, monkeypatch):
         real(path)
     monkeypatch.setattr(workspace.shutil, 'rmtree', flaky)
     monkeypatch.setattr(workspace.time, 'sleep', lambda s: None)
-    workspace.delete_project(project, ChatRepo())
+    workspace.delete_project(project)
     assert len(calls) == 2 and leftovers(data) == [] and not project.exists()
 
 
@@ -127,7 +83,7 @@ def test_a_real_partial_failure_leaves_a_swept_leftover(data):
     locked.chmod(0o500)                                   # cannot unlink files inside
     try:
         with pytest.raises(StorageError, match=r'\.deleting-p-[0-9a-f]{8}'):
-            workspace.delete_project(project, ChatRepo())
+            workspace.delete_project(project)
         left = [data / n for n in leftovers(data)]
         assert len(left) == 1 and project_paths(data) == []
         assert workspace.sweep_deleted(data) == 0         # still locked: tolerated, retried later
@@ -174,30 +130,29 @@ def test_failed_removal_hides_the_project_and_says_where_the_leftover_is(data, m
         raise PermissionError(13, 'Permission denied')
     monkeypatch.setattr(workspace.shutil, 'rmtree', boom)
     with pytest.raises(StorageError, match=r'\.deleting-p-[0-9a-f]{8}.*Permission denied'):
-        workspace.delete_project(project, ChatRepo())
+        workspace.delete_project(project)
     assert project_paths(data) == [] and len(leftovers(data)) == 1
 
 
 def test_deleting_twice_is_not_found(data):
     project = make_project(data, 'p')
-    workspace.delete_project(project, ChatRepo())
+    workspace.delete_project(project)
     with pytest.raises(NotFound):
-        workspace.delete_project(project, ChatRepo())
+        workspace.delete_project(project)
 
 
 def test_stats_count_what_would_be_removed(data):
-    project = make_project(data, 'p', **{'notes/a.md': 'x', 'notes/b.md': 'x', 'docs/d.txt': 'y', 'docs/.hidden': 'z',
-                                         f'conversations/{CID}.json': '{}', 'conversations/junk.json': '{}'})
+    project = make_project(data, 'p', **{'notes/a.md': 'x', 'notes/b.md': 'x', 'docs/d.txt': 'y', 'docs/.hidden': 'z'})
     snapshots = IssueSnapshots()
     snapshots.save(project, [dict(id='t1', status='open'), dict(id='t2', status='tombstone')])
-    assert workspace.project_stats(project, snapshots) == dict(notes=2, documents=1, conversations=1, issues=1)
+    assert workspace.project_stats(project, snapshots) == dict(notes=2, documents=1, issues=1)
 
 
 # ---- the syncer tolerates a project that disappears -----------------------------------------------
 
 def test_sync_of_a_deleted_project_is_silent(data):
     project = make_project(data, 'p')
-    workspace.delete_project(project, ChatRepo())
+    workspace.delete_project(project)
     syncer = IssueSyncer(FakeTracker(), IssueSnapshots(), lambda: [], interval=60)
     syncer.sync(project, time.time())               # no exception, nothing recreated
     assert not project.exists()
@@ -282,27 +237,6 @@ def test_bad_project_ids_are_not_found(web):
         assert web.post(f'/p/{pid}/delete').status_code == 404
 
 
-def test_busy_conversation_blocks_deletion_with_409(web, two_projects, data):
-    doomed, _ = two_projects
-    repo = web.application.extensions['charter'].chats.repo
-    held, release = threading.Event(), threading.Event()
-
-    def hold():
-        with repo.exclusive(data / doomed, CID):
-            held.set()
-            release.wait(5)
-    thread = threading.Thread(target=hold)
-    thread.start()
-    try:
-        assert held.wait(5)
-        response = web.post(f'/p/{doomed}/delete')
-        assert response.status_code == 409 and b'Bob is answering' in response.data
-        assert (data / doomed / 'project.json').exists()
-    finally:
-        release.set()
-        thread.join(5)
-
-
 def test_removal_failure_is_a_clear_500(web, two_projects, monkeypatch):
     doomed, _ = two_projects
 
@@ -372,3 +306,12 @@ def test_extra_hosts_can_be_allowed(data, monkeypatch):
     assert client.get('/', headers={'Host': 'charter.lan:8080'}).status_code == 200
     assert client.get('/', headers={'Host': 'evil.example'}).status_code == 403
     assert Settings.from_env(background_sync=True).allowed_hosts == settings.allowed_hosts
+
+
+def test_a_project_with_old_bob_conversation_files_is_deleted_like_any_other(data):
+    project = make_project(data, 'p', **{'notes/n.md': 'x'})
+    (project / 'conversations').mkdir()
+    (project / 'conversations' / ('a' * 32 + '.json')).write_text('{"turns": []}')
+    (project / 'conversations' / ('.' + 'a' * 32 + '.lock')).write_text('')
+    workspace.delete_project(project)
+    assert not project.exists() and leftovers(data) == []

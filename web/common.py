@@ -58,9 +58,5 @@ def issue_snapshots():
     return issue_syncer().snapshots
 
 
-def chat_service():
-    return current_app.extensions['charter'].chats
-
-
 def note_repo():
     return current_app.extensions['charter'].notes

@@ -1,7 +1,6 @@
 """The issues dashboard and project task actions. Views only read snapshots; writes go through the syncer."""
 import re
 from time import time
-from uuid import uuid4
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
@@ -77,6 +76,6 @@ def dashboard():
     # ?partial=1 returns only the count and results, which the dashboard's auto-refresh swaps in.
     template = '_issue_fragment.html' if request.args.get('partial') == '1' else 'issues.html'
     return render_template(template, projects=projects, rows=rows, selected=selected, failed=failed,
-                           new_chat_id=uuid4().hex, pending=pending, oldest_sync=min(stamps, default=None),
+                           pending=pending, oldest_sync=min(stamps, default=None),
                            status=status,
                            statuses=['open', 'in_progress', *sorted(statuses - {'open', 'in_progress'})])

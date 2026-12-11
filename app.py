@@ -8,8 +8,6 @@ from flask import Flask
 
 import web
 from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
-from bob_client import AcpBob
-from chats import ChatRepo, ChatService
 from ids import register as register_converters
 from notes import NoteRepo
 from web.common import project_paths
@@ -41,7 +39,7 @@ def configure_trackers(data_dir):
             configure_tracker(path / 'tasks')
 
 
-def create_app(settings=None, tracker=None, assistant=None):
+def create_app(settings=None, tracker=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     sweep_deleted(settings.data_dir)
@@ -51,8 +49,7 @@ def create_app(settings=None, tracker=None, assistant=None):
     cli = tracker or BeadsCLI(logger=app.logger)
     syncer = IssueSyncer(cli, IssueSnapshots(), lambda: project_paths(settings.data_dir),
                          interval=settings.sync_seconds, logger=app.logger)
-    chats = ChatService(ChatRepo(), assistant or AcpBob())
-    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, chats=chats, notes=NoteRepo())
+    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, notes=NoteRepo())
     register_converters(app)
     web.register(app)
 
