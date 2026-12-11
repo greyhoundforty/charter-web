@@ -29,3 +29,7 @@ class Conflict(DomainError):
 
 class TrackerUnavailable(DomainError):
     status = 503
+
+
+class AssistantError(Exception):
+    """The assistant could not produce a reply. The message is safe to show to the user."""

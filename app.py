@@ -1,5 +1,3 @@
-import asyncio
-import fcntl
 import json
 import os
 import re
@@ -19,9 +17,10 @@ from werkzeug.exceptions import HTTPException, default_exceptions
 from werkzeug.utils import secure_filename
 
 from beads import PRIORITIES, BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
-from bob_client import BobError, ask_bob
+from bob_client import AcpBob
+from chats import ChatRepo, ChatService
 from errors import Conflict, DomainError, Forbidden, NotFound, ValidationError
-from ids import is_hex32, is_slug
+from ids import is_slug
 from ids import register as register_converters
 from storage import JsonDoc, atomic_write, lock, now, read_json
 
@@ -276,73 +275,37 @@ def project(pid):
                            directory=tag_directory())
 
 
-def conversation_dir(path):
-    folder = path / 'conversations'
-    if folder.is_symlink():
-        raise ValidationError('The conversations folder must be inside the project.')
-    folder.mkdir(exist_ok=True)
-    return folder
+def chat_service():
+    return current_app.extensions['charter'].chats
 
 
 @routes.get('/p/<slug:pid>/conversations')
 def conversations(pid):
     path = project_dir(pid)
     query = request.args.get('q', '').strip()
-    chats = []
-    for file in conversation_dir(path).glob('*.json'):
-        if file.is_symlink() or not is_hex32(file.stem):
-            continue
-        chat = read_json(file)
-        questions = [t['question'] for t in chat['turns']]
-        match = next((q for q in questions if query.casefold() in q.casefold()), None)
-        if match is not None:
-            chats.append(dict(id=file.stem, title=questions[0], match=match, updated=chat['updated']))
-    chats.sort(key=lambda chat:chat['updated'], reverse=True)
-    return render_template('conversations.html', p=summary(path), chats=chats, query=query,
-                           new_id=uuid4().hex)
+    return render_template('conversations.html', p=summary(path), query=query, new_id=uuid4().hex,
+                           chats=chat_service().repo.search(path, query))
 
 
-@routes.route('/p/<slug:pid>/conversations/<hex32:cid>', methods=['GET', 'POST'])
+def send_question(path, cid):
+    chat_service().ask(path, cid, request.form.get('question'), request.form.get('version'))
+    return redirect(url_for('conversation', pid=path.name, cid=cid))
+
+
+@routes.get('/p/<slug:pid>/conversations/<hex32:cid>')
 def conversation(pid, cid):
     path = project_dir(pid)
-    if not is_hex32(cid):  # also reached from /issues/ask-bob with a form-supplied id
-        raise NotFound()
-    folder = conversation_dir(path)
-    target = folder / (cid + '.json')
-    if target.is_symlink():
-        raise NotFound()
-    if request.method == 'POST':
-        question = field('question', 12000)
-        with (folder / ('.' + cid + '.lock')).open('a') as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise Conflict('Bob is answering this conversation. '
-                               'Reopen it before sending another question.') from None
-            chat = read_json(target) if target.exists() else dict(turns=[])
-            if request.form.get('version') != str(len(chat['turns'])):
-                raise Conflict('This conversation has changed. Reopen it to see the saved messages.')
-            stamp = now()
-            turn = dict(question=question, asked=stamp)
-            chat['turns'].append(turn)
-            chat['updated'] = stamp
-            atomic_write(target, json.dumps(chat, indent=2))
-            try:
-                turn['reply'] = asyncio.run(ask_bob(path, chat['turns']))
-            except BobError as exc:
-                turn['error'] = str(exc)
-            turn['finished'] = chat['updated'] = now()
-            atomic_write(target, json.dumps(chat, indent=2))
-        return redirect(url_for('conversation', pid=pid, cid=cid))
-    if not target.exists():
-        raise NotFound()
-    return render_template('conversation.html', p=summary(path), chat=read_json(target), cid=cid)
+    return render_template('conversation.html', p=summary(path), chat=chat_service().repo.read(path, cid), cid=cid)
+
+
+@routes.post('/p/<slug:pid>/conversations/<hex32:cid>')
+def ask_conversation(pid, cid):
+    return send_question(project_dir(pid), cid)
 
 
 @routes.post('/issues/ask-bob')
 def dashboard_bob():
-    pid = project_dir(field('project', 120)).name
-    return conversation(pid, field('cid', 32))
+    return send_question(project_dir(field('project', 120)), field('cid', 32))
 
 
 @routes.route('/p/<slug:pid>/note', defaults={'nid':None}, methods=['GET','POST'])
@@ -475,7 +438,7 @@ def domain_error(exc):
     return error(default_exceptions[exc.status](description=exc.message))
 
 
-def create_app(settings=None, tracker=None):
+def create_app(settings=None, tracker=None, assistant=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     app = Flask(__name__)
@@ -485,7 +448,8 @@ def create_app(settings=None, tracker=None):
     snapshots = IssueSnapshots()
     syncer = IssueSyncer(cli, snapshots, lambda: project_paths(settings.data_dir),
                          interval=settings.sync_seconds, logger=app.logger)
-    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer)
+    chats = ChatService(ChatRepo(), assistant or AcpBob())
+    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, chats=chats)
     register_converters(app)
     routes.register(app)
     app.before_request(check_origin)
