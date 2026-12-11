@@ -4,6 +4,7 @@
 !bob_client.py
 !errors.py
 !storage.py
+!ids.py
 !static/
 !templates/
 !seed/

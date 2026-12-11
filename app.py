@@ -22,6 +22,8 @@ from werkzeug.utils import secure_filename
 
 from bob_client import BobError, ask_bob
 from errors import Conflict, DomainError, Forbidden, NotFound, TrackerUnavailable, ValidationError
+from ids import is_hex32, is_slug
+from ids import register as register_converters
 from storage import JsonDoc, atomic_write, lock, read_json
 
 
@@ -216,7 +218,7 @@ def configure_trackers():
 
 def project_dir(pid):
     path = root() / pid
-    if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', pid) or path.is_symlink() or not (path / 'project.json').is_file():
+    if not is_slug(pid) or path.is_symlink() or not (path / 'project.json').is_file():
         raise NotFound()
     return path
 
@@ -243,7 +245,7 @@ def links_from_form(doc):
             links[key] = http_url(value, key) if value else ''
 
 
-@routes.post('/p/<pid>/links/add')
+@routes.post('/p/<slug:pid>/links/add')
 def add_link(pid):
     path = project_dir(pid)
     label = field('label', 120)
@@ -300,7 +302,7 @@ def selected_tags():
     return names
 
 
-@routes.route('/p/<pid>/tags', methods=['GET', 'POST'])
+@routes.route('/p/<slug:pid>/tags', methods=['GET', 'POST'])
 def project_tags(pid):
     path = project_dir(pid)
     if request.method == 'POST':
@@ -344,7 +346,7 @@ def new():
     return redirect(url_for('project', pid=pid))
 
 
-@routes.route('/p/<pid>/links', methods=['GET','POST'])
+@routes.route('/p/<slug:pid>/links', methods=['GET','POST'])
 def links(pid):
     path = project_dir(pid)
     if request.method == 'POST':
@@ -359,7 +361,7 @@ def read_note(path):
     return dict(**json.loads(header.removeprefix('<!-- ').removesuffix(' -->')), body=body, id=path.stem)
 
 
-@routes.get('/p/<pid>')
+@routes.get('/p/<slug:pid>')
 def project(pid):
     path = project_dir(pid)
     tab = request.args.get('tab', 'notes')
@@ -389,13 +391,13 @@ def conversation_dir(path):
     return folder
 
 
-@routes.get('/p/<pid>/conversations')
+@routes.get('/p/<slug:pid>/conversations')
 def conversations(pid):
     path = project_dir(pid)
     query = request.args.get('q', '').strip()
     chats = []
     for file in conversation_dir(path).glob('*.json'):
-        if file.is_symlink() or not re.fullmatch('[a-f0-9]{32}', file.stem):
+        if file.is_symlink() or not is_hex32(file.stem):
             continue
         chat = read_json(file)
         questions = [t['question'] for t in chat['turns']]
@@ -407,10 +409,10 @@ def conversations(pid):
                            new_id=uuid4().hex)
 
 
-@routes.route('/p/<pid>/conversations/<cid>', methods=['GET', 'POST'])
+@routes.route('/p/<slug:pid>/conversations/<hex32:cid>', methods=['GET', 'POST'])
 def conversation(pid, cid):
     path = project_dir(pid)
-    if not re.fullmatch('[a-f0-9]{32}', cid):
+    if not is_hex32(cid):  # also reached from /issues/ask-bob with a form-supplied id
         raise NotFound()
     folder = conversation_dir(path)
     target = folder / (cid + '.json')
@@ -450,12 +452,12 @@ def dashboard_bob():
     return conversation(pid, field('cid', 32))
 
 
-@routes.route('/p/<pid>/note', defaults={'nid':None}, methods=['GET','POST'])
-@routes.route('/p/<pid>/note/<nid>', methods=['GET','POST'])
+@routes.route('/p/<slug:pid>/note', defaults={'nid':None}, methods=['GET','POST'])
+@routes.route('/p/<slug:pid>/note/<hex32:nid>', methods=['GET','POST'])
 def note(pid, nid):
     path = project_dir(pid)
     target = path/'notes'/f'{nid or uuid4().hex}.md'
-    if nid and (not re.fullmatch('[0-9a-f]{32}', nid) or not target.is_file() or target.is_symlink()):
+    if nid and (not target.is_file() or target.is_symlink()):
         raise NotFound()
     with lock(path):
         item = read_note(target) if nid else {}
@@ -470,7 +472,7 @@ def note(pid, nid):
     return render_template('note.html', p=summary(path), item=item)
 
 
-@routes.post('/p/<pid>/docs')
+@routes.post('/p/<slug:pid>/docs')
 def upload(pid):
     path = project_dir(pid)/'docs'
     file = request.files.get('file')
@@ -490,7 +492,7 @@ def upload(pid):
     return redirect(url_for('project', pid=pid, tab='documents'))
 
 
-@routes.get('/p/<pid>/docs/<name>')
+@routes.get('/p/<slug:pid>/docs/<name>')
 def download(pid, name):
     path = project_dir(pid)/'docs'
     if name.startswith('.') or (path/name).is_symlink():
@@ -498,7 +500,7 @@ def download(pid, name):
     return send_from_directory(path, name, as_attachment=True)
 
 
-@routes.post('/p/<pid>/tasks')
+@routes.post('/p/<slug:pid>/tasks')
 def task(pid):
     path = project_dir(pid)
     tid = request.form.get('close')
@@ -588,6 +590,7 @@ def create_app(settings=None):
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings
     app.extensions['charter_sync'] = SyncWorker(settings.sync_seconds)
+    register_converters(app)
     routes.register(app)
     app.before_request(check_origin)
     app.add_template_filter(render_markdown, 'md')
