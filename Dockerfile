@@ -11,7 +11,7 @@ ARG CHARTER_UID=1000
 ARG CHARTER_GID=1000
 RUN (getent group "$CHARTER_GID" || groupadd -g "$CHARTER_GID" charter) && \
     useradd -m -u "$CHARTER_UID" -g "$CHARTER_GID" charter && mkdir /data && chown charter /data
-COPY app.py bob_client.py errors.py ./
+COPY app.py bob_client.py errors.py storage.py ./
 COPY seed seed
 COPY templates templates
 COPY static static

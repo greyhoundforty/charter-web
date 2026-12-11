@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +22,7 @@ from werkzeug.utils import secure_filename
 
 from bob_client import BobError, ask_bob
 from errors import Conflict, DomainError, Forbidden, NotFound, TrackerUnavailable, ValidationError
+from storage import JsonDoc, atomic_write, lock, read_json
 
 
 @dataclass(frozen=True)
@@ -72,23 +72,6 @@ markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds')
-
-
-def read_json(path):
-    return json.loads(path.read_text())
-
-
-def atomic_write(path, content):
-    with NamedTemporaryFile(dir=path.parent, delete=False, mode='w') as file:
-        file.write(content)
-    os.replace(file.name, path)
-
-
-@contextmanager
-def lock(path, filename='.lock'):
-    with (path / filename).open('a') as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
-        yield
 
 
 def field(key, limit):
@@ -253,12 +236,11 @@ def http_url(value, label):
     return value
 
 
-def links_from_form(path):
-    links = read_json(path)
-    for key in links:
-        value = request.form.get('href:' + key, request.form.get(key, links[key])).strip()
-        links[key] = http_url(value, key) if value else ''
-    atomic_write(path, json.dumps(links, indent=2) + '\n')
+def links_from_form(doc):
+    with doc.edit() as links:
+        for key in links:
+            value = request.form.get('href:' + key, request.form.get(key, links[key])).strip()
+            links[key] = http_url(value, key) if value else ''
 
 
 @routes.post('/p/<pid>/links/add')
@@ -266,19 +248,19 @@ def add_link(pid):
     path = project_dir(pid)
     label = field('label', 120)
     value = http_url(field('url', 4096), label)
-    with lock(path):
-        target = path / 'links.json'
-        links = read_json(target)
+    with JsonDoc(path / 'links.json').edit() as links:
         if label.casefold() in {key.casefold() for key in links}:
             raise Conflict('This link name already exists. Edit its URL in Project links.')
         links[label] = value
-        atomic_write(target, json.dumps(links, indent=2) + '\n')
     return redirect(url_for('links', pid=pid))
 
 
+def tag_doc():
+    return JsonDoc(root() / 'tags.json', default={})
+
+
 def tag_directory():
-    path = root() / 'tags.json'
-    return read_json(path) if path.exists() else {}
+    return tag_doc().read()
 
 
 def tag_name(value):
@@ -298,12 +280,10 @@ def tags():
         name = tag_name(request.form.get('tag', ''))
         value = request.form.get('url', '').strip()
         url = http_url(value, name) if value else docs_search(name)
-        with lock(root()):
-            directory = tag_directory()
+        with tag_doc().edit() as directory:
             if name in directory and request.form.get('action') != 'edit':
                 raise Conflict('This tag already exists. Use its documentation URL field to edit it.')
             directory[name] = url
-            atomic_write(root() / 'tags.json', json.dumps(directory, indent=2) + '\n')
         return redirect(url_for('tags'))
     return render_template('tags.html', directory=tag_directory())
 
@@ -314,12 +294,9 @@ def selected_tags():
         names.append(tag_name(request.form['new_tag']))
     names = sorted(set(names))
     if names:
-        with lock(root()):
-            directory = tag_directory()
-            if any(name not in directory for name in names):
-                for name in names:
-                    directory.setdefault(name, docs_search(name))
-                atomic_write(root() / 'tags.json', json.dumps(directory, indent=2) + '\n')
+        with tag_doc().edit() as directory:
+            for name in names:
+                directory.setdefault(name, docs_search(name))
     return names
 
 
@@ -328,11 +305,8 @@ def project_tags(pid):
     path = project_dir(pid)
     if request.method == 'POST':
         names = selected_tags()
-        with lock(path):
-            target = path / 'project.json'
-            meta = read_json(target)
+        with JsonDoc(path / 'project.json').edit() as meta:
             meta['tags'] = names
-            atomic_write(target, json.dumps(meta, indent=2) + '\n')
         return redirect(url_for('project', pid=pid))
     return render_template('project_tags.html', p=summary(path), directory=tag_directory())
 
@@ -361,10 +335,10 @@ def new():
         for folder in ['docs', 'notes', 'tasks', 'conversations']:
             (path / folder).mkdir()
         shutil.copyfile(LINK_TEMPLATE, path / 'links.json')
-        links_from_form(path / 'links.json')
+        links_from_form(JsonDoc(path / 'links.json'))
         configure_tracker(path / 'tasks')
         bd(path / 'tasks', 'init', '--quiet', '--non-interactive', '--skip-hooks', '--skip-agents', '-p', 'task')
-        atomic_write(path / 'project.json', json.dumps(dict(name=name, created=now(), tags=selected_tags())))
+        JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=selected_tags()))
         save_snapshot(path, [])
         path.rename(root() / pid)
     return redirect(url_for('project', pid=pid))
@@ -374,8 +348,7 @@ def new():
 def links(pid):
     path = project_dir(pid)
     if request.method == 'POST':
-        with lock(path):
-            links_from_form(path / 'links.json')
+        links_from_form(JsonDoc(path / 'links.json'))
         return redirect(url_for('project', pid=pid))
     p = summary(path)
     return render_template('form.html', p=p, links=p['links'])
