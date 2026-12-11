@@ -73,6 +73,17 @@ def domain_error(exc):
     return error(default_exceptions[exc.status](description=exc.message))
 
 
+def preload_templates(app):
+    """Compile every template now, so this process keeps serving the templates it started with.
+
+    Otherwise each template is read from disk the first time its page renders. A server left running through an
+    update then mixes its old code with newer templates and fails with a 500 on the first page it had not shown
+    before. A template that does not compile also fails here, at startup, instead of on a request.
+    """
+    for name in app.jinja_env.list_templates():
+        app.jinja_env.get_template(name)
+
+
 def register(app):
     for module in (projects, tags, notes, docs, issues):
         app.register_blueprint(module.bp)

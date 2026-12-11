@@ -22,6 +22,7 @@ class Settings:
     sync_seconds: int = 300
     max_upload: int = 25 * 1024 * 1024
     background_sync: bool = False  # the server entry point (wsgi.py) turns this on
+    preload_templates: bool = False  # so does this: see web.preload_templates
     allowed_hosts: tuple = LOCAL_HOSTS
 
     @classmethod
@@ -52,6 +53,8 @@ def create_app(settings=None, tracker=None):
     app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, notes=NoteRepo())
     register_converters(app)
     web.register(app)
+    if settings.preload_templates:
+        web.preload_templates(app)
 
     @app.cli.command('configure-trackers')
     def configure_trackers_command():

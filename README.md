@@ -52,7 +52,7 @@ python3 -m venv .venv
 
 Open <http://localhost:8080>. Data goes in `./data` unless you set `CHARTER_DATA`. Stop the server with Ctrl-C.
 
-Always start the server as `wsgi:app`, which also starts the background task sync, and do not use gunicorn's `--preload`.
+Always start the server as `wsgi:app`, which also starts the background task sync and compiles the templates, and do not use gunicorn's `--preload`.
 
 ## Using Charter
 
@@ -137,7 +137,7 @@ Charter is a single-user tool for your own machine. **It has no login.** Anyone 
 
 ## Updating and restarting
 
-After pulling new changes, restart Charter. A server left running through an update mixes old code with new templates, and pages fail with HTTP 500.
+After pulling new changes, restart Charter to pick them up. Started as `wsgi:app`, it compiles all its templates at startup, so a running server keeps working with the version it started with until you restart it. A server started any other way, for example with `flask run` or `gunicorn 'app:create_app()'`, reads templates lazily and can fail with HTTP 500 after an update.
 
 ```sh
 docker compose up --build -d                       # Docker: rebuild and restart
@@ -157,7 +157,7 @@ The log file records the traceback for any server error.
 
 | Symptom | Cause and fix |
 |---|---|
-| A page shows "Internal Server Error" after an update | The server is still running old code. Restart it. |
+| A page shows "Internal Server Error" right after an update | The server was not started as `wsgi:app`, so it read a newer template than its code. Restart it, as `wsgi:app`. If it now fails at startup with a template error, the new template itself is broken, and the error names it. |
 | 403 "This host name is not allowed" | You opened Charter by a name other than `localhost` or `127.0.0.1`. Add it to `CHARTER_ALLOWED_HOSTS`. |
 | Docker logs show `PermissionError` creating files in `/data` | The container user cannot write to the data folder. Set `CHARTER_UID` and `CHARTER_GID` to your own IDs. On macOS also keep the data folder under your home folder, because other paths such as `/tmp` are not visible to Docker's VM. |
 | The tasks list says "Sync failed" | `bd` could not read the project's task list. The last good list is kept. Check that `bd` is installed (`bd version`), then use **Sync now**. |

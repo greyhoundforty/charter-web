@@ -56,7 +56,7 @@ The calendar shows calendar days in the server's time zone. `bd` reads a date-on
 
 ## Restarting during development
 
-Templates are read from disk the first time each page renders, and code is loaded once. After changing either, restart the server, or pages can fail with a mix of old code and new templates. See "Updating and restarting" in the README.
+Code is loaded once. `wsgi:app` also compiles every template at startup (`Settings.preload_templates`), so a running server is a consistent snapshot of the code and templates it started with, and a template edited afterwards is ignored until you restart. Without it, templates are read from disk the first time each page renders, and a server left running through an update can fail with a mix of old code and new templates. A template that does not compile fails at startup instead of on a request. See "Updating and restarting" in the README.
 
 ## This repository's own issues
 
