@@ -5,6 +5,7 @@ The header holds ``title``, ``created`` and ``updated``. Other header keys are k
 """
 import json
 import logging
+import re
 from uuid import uuid4
 
 from errors import Conflict, NotFound, StorageError, ValidationError
@@ -13,7 +14,9 @@ from storage import atomic_write, lock, now
 
 log = logging.getLogger('charter.notes')
 TITLE_LIMIT = 200
-UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)    # what a damaged note file can raise
+_DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
+# What a damaged note file can raise. RecursionError is a deeply nested header; MemoryError is deliberately not here.
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
 _GT = chr(92) + 'u003e'          # the JSON escape for ">", so a title cannot end the HTML comment early
 
 
@@ -38,7 +41,11 @@ def read_note(path):
     meta, body = parse_note(path.read_text())
     if not isinstance(meta, dict):
         raise ValueError('the note header is not a JSON object')
-    return {**meta, 'body': body, 'id': path.stem}
+    note = {**meta, 'body': body, 'id': path.stem}
+    for key in ('created', 'updated'):
+        if not isinstance(note.get(key, ''), str):
+            note[key] = ''              # a hand-edited number or list counts as missing, so sorting and saving work
+    return note
 
 
 def load_note(path):
@@ -49,6 +56,12 @@ def load_note(path):
         log.warning('Unreadable note %s: %s', path.name, exc)
         raise StorageError(f'The note file {path.name} could not be read. Repair or remove it in the project\'s '
                            f'notes folder.') from exc
+
+
+def sort_stamp(note):
+    """The note's last-updated time for ordering. Anything that is not a date sorts as oldest, never first."""
+    stamp = note.get('updated')
+    return stamp if isinstance(stamp, str) and _DATE.match(stamp) else ''
 
 
 def unreadable_placeholder(path):
@@ -79,7 +92,7 @@ class NoteRepo:
             except UNREADABLE as exc:
                 log.warning('Unreadable note %s: %s', file.name, exc)
                 notes.append(unreadable_placeholder(file))
-        return sorted(notes, key=lambda n: n.get('updated') or '', reverse=True)
+        return sorted(notes, key=sort_stamp, reverse=True)
 
     def create(self, project, title, body):
         title = clean_title(title)

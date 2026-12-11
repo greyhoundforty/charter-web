@@ -21,6 +21,7 @@ DAMAGED = {
     'broken json': b'<!-- {"title": "T", -->\n\nbody',
     'invalid utf-8': b'\xff\xfe\x00 garbage \xc3\x28',
     'huge integer': b'<!-- {"title": "T", "n": ' + b'9' * 5000 + b'} -->\n\nbody',
+    'deeply nested': b'<!-- ' + b'[' * 200_000 + b' -->\n\nbody',
 }
 
 
@@ -108,6 +109,29 @@ def test_a_stale_version_still_conflicts_for_a_note_that_has_a_stamp(repo, proje
         repo.update(project, nid, 'T2', 'b2', 'stale')
 
 
+ODD_STAMPS = [5, 1.5, True, None, ['2026-01-01'], {'when': 'now'}, 'not a date', '']
+
+
+@pytest.mark.parametrize('stamp', ODD_STAMPS, ids=[repr(s)[:20] for s in ODD_STAMPS])
+def test_a_hand_edited_timestamp_of_any_type_never_breaks_listing_or_sorting(repo, project, stamp):
+    repo.create(project, 'Normal one', 'b')
+    repo.create(project, 'Normal two', 'b')
+    write(project, CID, format_note(dict(title='Odd stamp', created=stamp, updated=stamp), 'body').encode())
+    titles = [n['title'] for n in repo.list(project)]
+    assert sorted(titles) == ['Normal one', 'Normal two', 'Odd stamp']
+    assert titles[:2] == ['Normal two', 'Normal one']                        # real stamps first, newest first
+
+
+@pytest.mark.parametrize('stamp', [5, 1.5, ['x'], {'a': 1}])
+def test_a_note_with_a_non_text_timestamp_can_be_opened_and_saved(repo, project, stamp):
+    write(project, CID, format_note(dict(title='Odd', created=stamp, updated=stamp), 'body').encode())
+    note = repo.read(project, CID)
+    assert note['updated'] == '' and note['created'] == ''
+    repo.update(project, CID, 'Fixed', 'body', note['updated'])             # the version the edit form sends back
+    healed = repo.read(project, CID)
+    assert healed['title'] == 'Fixed' and isinstance(healed['updated'], str) and healed['updated']
+
+
 # ---- the pages ---------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -166,6 +190,16 @@ def test_a_note_without_timestamps_renders_and_can_be_edited_and_saved(client, p
     assert response.status_code == 302
     assert 'Stamped now' in client.get(f'/p/{pid}').get_data(as_text=True)
     assert re.search(r'Updated \w{3} \d\d, \d{4}', client.get(f'/p/{pid}').get_data(as_text=True))
+
+
+def test_the_notes_tab_and_edit_form_survive_non_text_timestamps(client, pid, notes_dir):
+    client.post(f'/p/{pid}/note', data=dict(title='Normal', body='b'))
+    (notes_dir / f'{CID}.md').write_bytes(format_note(dict(title='Odd', created=5, updated=['x']), 'hello').encode())
+    assert client.get(f'/p/{pid}').status_code == 200
+    edit = client.get(f'/p/{pid}/note/{CID}')
+    assert edit.status_code == 200 and 'Odd' in edit.get_data(as_text=True)
+    saved = client.post(f'/p/{pid}/note/{CID}', data=dict(title='Fixed', body='hello', version=''))
+    assert saved.status_code == 302 and 'Fixed' in client.get(f'/p/{pid}').get_data(as_text=True)
 
 
 def test_the_date_filter_never_raises(client, pid, notes_dir):
