@@ -17,6 +17,18 @@ python3 -m venv .venv
 
 The native app defaults to `./data`. Set `CHARTER_DATA` to use a different host directory. Open [Charter on localhost](http://localhost:8080). To stop a foreground server, press Ctrl-C. If started with `--daemon --pid .venv/charter-web.pid`, run `kill "$(cat .venv/charter-web.pid)"` from the checkout.
 
+### Restart after updating
+
+Gunicorn loads the code once, and each template is read from disk the first time its page renders. After you pull or switch commits, restart the server. A process left running through an update serves old code with new templates, and project pages fail with HTTP 500 (`BuildError: Could not build url for endpoint ...`). To restart a daemonized server, stop it, wait for it to exit, then start it again:
+
+```sh
+kill "$(cat .venv/charter-web.pid)"
+.venv/bin/gunicorn --daemon --pid .venv/charter-web.pid --log-file .venv/charter-web.log \
+  --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
+```
+
+Always start the server as `wsgi:app`. It enables the background issue sync, which `app:create_app()` does not. Do not use `--preload`: the sync thread would start in the master process and not survive the fork. The log file records tracebacks for 500 errors. With Docker Compose, rebuild instead: `docker compose up --build -d`.
+
 ## Run with Docker Compose
 
 On Linux, use a local bind mount for direct host and container access. On a Mac using Colima with SSHFS, run the native command above for host-side Beads access.
