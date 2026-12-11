@@ -11,18 +11,19 @@ documents, [Beads](https://github.com/gastownhall/beads) tasks, an issues dashbo
 
 | | At the first analysis | Now |
 |---|---|---|
-| Application code | `app.py` 541 lines + `bob_client.py` 70 | 7 modules with no Flask import (635 lines), a 7-file web layer (528 lines), and a 63-line `app.py` plus an 8-line `wsgi.py` |
+| Application code | `app.py` 541 lines + `bob_client.py` 70 | 7 modules with no Flask import (675 lines), a 7-file web layer (560 lines), and a 66-line `app.py` plus a 9-line `wsgi.py` |
 | Largest module | 541 lines, eight responsibilities | 180 lines (`beads.py`), one responsibility |
-| Tests | 2 long scripts, run only inside Docker | 294 tests in 15 files (2,126 lines), runnable with `pytest` |
-| Tooling | none | ruff (E, F, W, I, B at 120 columns), pytest, `pyproject.toml` |
+| Tests | 2 long scripts, run only inside Docker | 372 tests in 19 files (2,596 lines), runnable with `pytest` |
+| Tooling | none | ruff (E, F, W, I, B at 120 columns), pytest, `pyproject.toml`, GitHub Actions CI (lint and tests on Python 3.12 and 3.13, plus a Docker build that is started and used) |
 | Entry points | `app:app`, a module that created directories on import | `create_app(settings, tracker)` and `wsgi.py` |
 | Integrations | Beads and Bob tangled into the views | Beads behind `beads.py`; Bob removed |
-| Features | projects, links, tags, notes, documents, tasks, issues dashboard, Bob chats | the same minus Bob, plus project deletion, the engagements calendar, collapsed project cards, a Host allowlist |
+| Features | projects, links, tags, notes, documents, tasks, issues dashboard, Bob chats | the same minus Bob, plus project deletion, the engagements calendar, collapsed project cards, a Host allowlist and security headers |
 
 **Verdict.** The structural problems the first analysis found are fixed: layering, duplicated persistence idioms,
-`abort()` in helpers, import-time side effects, module-global scheduler state, and untestable views. What remains is
-smaller and mostly about the edges: a few workflows still live in views, listings are strict about corrupt files,
-the templates are dense, there is no CI, and the app sets no security headers (section 6).
+`abort()` in helpers, import-time side effects, module-global scheduler state, and untestable views. The four items this
+document called "do before sharing widely" are also done and verified (section 6): security headers, a tolerant notes
+listing, templates compiled at startup, and CI. What remains is smaller and mostly about shape: two workflows still live
+in views, the templates are dense, and there are almost no type hints.
 
 ## 2. The system today
 
@@ -67,7 +68,7 @@ wsgi.py ─▶ IssueSyncer thread: every 5 minutes, per-project lock, re-checks 
 
 | # | Recommendation | Outcome | Commit |
 |---|---|---|---|
-| 1 | Tooling: ruff, pytest, `pyproject.toml` | Done. Lint is clean and 294 tests run in about 90 s | `1661a32` |
+| 1 | Tooling: ruff, pytest, `pyproject.toml` | Done. Lint is clean and 372 tests run in about 90 s | `1661a32` |
 | 2 | `create_app()` and typed `Settings` | Done. A `Routes` collector bridged the gap until step 8 | `1dceaac` |
 | 3 | Domain errors instead of `abort()` | Done. One handler maps them to the matching werkzeug error, so pages and messages are unchanged | `69fc5e8` |
 | 4 | A storage seam for locked JSON edits | Done as `JsonDoc.edit()`, which also skips the write when nothing changed | `f04ae7c` |
@@ -112,9 +113,11 @@ Still true:
 - **Reading is O(projects) per page view.** The index reads two small JSON files per project; the notes tab parses every
   note; the calendar rebuilds its items from the saved task list on each view. All are fine at tens of projects and
   hundreds of tasks, and none is cached.
-- **A corrupt note breaks its project's Notes tab.** `NoteRepo.list()` raises on a file it cannot parse, so one
-  hand-edited note returns a 500 for the whole tab (reproduced during this review). `NoteRepo.sources` was made tolerant
-  while it existed; `list()` never was.
+- **Damaged notes are tolerated, not fatal.** (Fixed in `0b4fd96` and `32754ad`; the first revision of this document
+  reproduced a 500 from one hand-edited note.) A file that cannot be read is listed last as an "Unreadable note" that
+  names the file; opening or saving it is a clear error, never a traceback, and the file is never overwritten. Timestamps
+  that are not text count as missing, so such a note still lists, opens and is healed by saving. Eleven kinds of damage
+  are tested, including invalid UTF-8, a 5,000-digit integer and a header nested 200,000 deep.
 - **`fcntl.flock` is POSIX-only and unreliable on some network file systems.** The README already warns about SSHFS.
 
 ### 4.3 Request handling: thin, but not uniformly
@@ -144,14 +147,25 @@ card CSS lives in one long `style.css`.
 
 ### 4.6 Tests, tooling and delivery
 
-294 tests in 15 files: 76 unit tests of the calendar, 66 of its web behaviour (including real-`bd` runs in three time
-zones), 34 for deletion, 31 for the project cards, and the rest for storage, notes, Beads, errors, IDs and sync. Several
-guard against drift between code and stylesheet (the colour palette) and between code and templates (every `url_for`
-names a real endpoint). Reviewers found real defects in nearly every feature, and each fix got a test that fails without it.
+372 tests in 19 files: 76 unit tests of the calendar, 66 of its web behaviour (including real-`bd` runs in three time
+zones), 48 for damaged notes, 34 for deletion, 31 for the project cards, 15 for the security headers, 8 packaging
+guards, 7 for template preloading, and the rest for storage, notes, Beads, errors, IDs and sync. Several guard against
+drift: between code and stylesheet (the colour palette), between code and templates (every `url_for` names a real
+endpoint), and between the files that build and ship the app (below). Reviewers found real defects in nearly every
+feature, and each fix got a test that fails without it.
 
-Gaps: there is **no CI** (a public repository should run ruff and the non-integration tests on every push), almost no
-type hints, no coverage measurement, and `tests/smoke.py` is still one long script. The Docker image is about 745 MB
-(it installs `git` and `curl`) and has no `HEALTHCHECK`.
+**CI** (`.github/workflows/ci.yml`, `9a2fe30`) has two jobs, with read-only permissions. *Lint and test* runs ruff and the
+whole suite on Python 3.12 and 3.13 with the real `bd` installed from the same checksummed release as the Dockerfile.
+*Docker image* builds the image, starts it on a fresh volume, creates a project (which runs `bd init` inside the image as
+the unprivileged user), loads the calendar and task tabs, and checks the security headers and the Host allowlist. That job
+exists because a module missing from the image's file list builds cleanly and crashes on start, which happened once.
+`tests/test_packaging.py` catches that class of mistake in milliseconds, without Docker: every top-level module must be
+copied by the Dockerfile and allowed by `.dockerignore`, and CI, the Dockerfile and the README must name the same Beads
+version, checksum and Python versions.
+
+Gaps: no coverage measurement, almost no type hints, and `tests/smoke.py` is still one long script. The Docker image is
+about 745 MB (it installs `git` and `curl`) and has no `HEALTHCHECK`. The workflow's actions are pinned to major-version
+tags, not commit hashes.
 
 ### 4.7 Security posture
 
@@ -166,17 +180,26 @@ Charter has no authentication by design: it is for one person on one machine.
 | Markdown renders with raw HTML off; templates autoescape | yes |
 | Destructive actions: POST only, confirmation page, symlink-safe, locked | yes |
 | CSRF tokens | no (the Host and Origin checks stand in) |
-| Response security headers (`X-Frame-Options`, CSP, `nosniff`) | **none set** |
+| Security headers on every response: `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin` | yes (`0c24095`) |
+| A full Content-Security-Policy | no (three inline `style=` attributes first) |
 
-The missing headers matter more now that deletion exists. A hostile page that knew a project's ID could frame its delete
-confirmation page and trick a click on **Delete project permanently**. The click would come from a form served by
-Charter itself, so both the Host and Origin checks would pass. Framing is the one attack the current controls do not stop.
+The headers were added because framing was the one attack the other controls did not stop. A hostile page that knew a
+project's ID could frame its delete confirmation page and trick a click on **Delete project permanently**; the click would
+come from a form served by Charter itself, so the Host and Origin checks both pass. This was demonstrated, not assumed: a
+page on another origin framed a throwaway instance and the delete page rendered; after the change the same page showed a
+blank frame and Chrome logged *Framing ... violates the following Content Security Policy directive: "frame-ancestors
+'none'". The request has been blocked.* `Referrer-Policy: same-origin` also stops project URLs leaking to the documentation
+sites that tags link to.
 
-### 4.8 Operations: two lessons
+### 4.8 Operations: two lessons, one fixed
 
 1. **A server left running through an update serves old code with new templates.** Jinja loads each template from disk the
    first time it renders, so a process started before a change fails with `BuildError` on pages it had not yet rendered.
-   This caused two production 500s during this project. The fix is cheap (P1-3).
+   This caused two 500s during this project. Fixed in `2d7221a`: `wsgi:app` compiles every template at startup
+   (16 templates, about 44 ms), so a running server is a consistent snapshot until it is restarted. Reproduced with two real
+   servers over the same files and a template changed on disk afterwards: the lazy one returned 500 with the same
+   `BuildError`, the preloading one kept returning 200. A template that does not compile now fails at startup, not on a
+   request. Preloading is a setting that only `wsgi.py` turns on, so tests and CLI commands stay fast.
 2. **Environment matters in ways the code cannot see.** A Docker bind mount under an unshared path becomes an empty
    root-owned folder; the container's time zone defaults to UTC; an inherited stale API variable once overrode a working
    login. The README's troubleshooting table now covers the first two.
@@ -186,65 +209,34 @@ Charter itself, so both the Host and Origin checks would pass. Framing is the on
 | Area | Pros | Cons |
 |---|---|---|
 | **Structure** | Small, flat, one responsibility per module; Flask-free core; `app.py` is 63 lines | Onboarding and tags still live in views |
-| **Storage** | Plain files, easy to inspect and back up; atomic writes; one locked-edit idiom; safe deletion with a startup sweep | Reads are uncached and O(projects); a corrupt note breaks its Notes tab; `flock` is POSIX-only |
+| **Storage** | Plain files, easy to inspect and back up; atomic writes; one locked-edit idiom; safe deletion with a startup sweep; damaged notes shown as placeholders | Reads are uncached and O(projects); `flock` is POSIX-only |
 | **Concurrency** | Documented lock order; optimistic version checks on notes; sync re-checks freshness under a per-project lock | One sync thread per process; stacked deletes can wait behind a slow `bd` call |
 | **Domain model** | Rules sit in pure functions that are easy to test | Entities are bare dicts with implicit schemas; almost no type hints |
 | **Errors** | One hierarchy, one handler, messages unchanged | Some validation still lives next to `request.form` |
 | **Beads integration** | Pages never shell out; failure keeps the last list; adapter is the only parser of `bd` output | Pinned to one `bd` version; no formal interface for the tracker |
 | **Calendar** | Pure and thoroughly tested; correct across time zones; hardened against odd data | Rebuilds its items on every view (fine at this scale) |
 | **Templates and UI** | Server-rendered, no framework, accessible markup, tested rendering | Very long template lines; three inline styles block a strict CSP |
-| **Security** | Loopback, Host allowlist, Origin check, careful path handling | No security headers (framing is possible); no CSRF tokens |
-| **Testing** | 294 tests, real-`bd` integration tests, drift guards, mutation-checked guards | No CI, no coverage number, one monolithic smoke script |
-| **Delivery** | Pinned and checksum-verified `bd` in a non-root image; verified from a fresh clone | Large image, no healthcheck, restart discipline is manual |
+| **Security** | Loopback, Host allowlist, Origin check, careful path handling, security headers on every response (framing refused, shown in a real browser) | No CSRF tokens; no full CSP yet |
+| **Testing** | 372 tests, real-`bd` integration tests, drift guards, guards verified by breaking them on purpose, CI on two Python versions | No coverage number, one monolithic smoke script |
+| **Delivery** | Pinned and checksum-verified `bd` in a non-root image; CI builds and uses the image; templates compiled at startup; verified from a fresh clone | Large image, no healthcheck; a restart is still how changes take effect |
 
 ## 6. What I would still do, in priority order
 
 Each item is small. The snippets are illustrative, not applied.
 
-### P1: do these before sharing widely
+### Done since the first revision of this section
 
-**1. Security headers, to stop framing of the delete page.**
+The four items that were listed here as "do before sharing widely" are finished, each with tests that fail when the fix
+is removed and with evidence from a real run:
 
-```python
-@app.after_request
-def harden(response):
-    response.headers.setdefault('X-Frame-Options', 'DENY')
-    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
-    response.headers.setdefault('Referrer-Policy', 'same-origin')
-    return response
-```
+| Item | Commit | Evidence |
+|---|---|---|
+| Security headers, to stop framing of the delete page | `0c24095` | A cross-origin page framed the delete page before; blocked after, with Chrome's own console message |
+| A tolerant notes listing | `0b4fd96`, `32754ad` | 48 tests across eleven kinds of damage; a screenshot of the Notes tab with a damaged file; a review found and closed two further gaps (non-text timestamps, `RecursionError`) |
+| Compile templates at startup | `2d7221a` | Two real servers over the same files: lazy returned 500, preloading returned 200 |
+| CI | `9a2fe30` | The workflow's checks were run locally against the real image; the Beads download and checksum were verified for Linux; the full suite passes on 3.12 and 3.13 |
 
-A full `Content-Security-Policy` needs the three inline styles turned into classes first.
-
-**2. A tolerant notes listing.** A corrupt note should appear as a placeholder, not take the tab down.
-
-```python
-def list(self, project):
-    notes = []
-    for file in self._folder(project).glob('*.md'):
-        if file.is_symlink():
-            continue
-        try:
-            notes.append(read_note(file))
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning('Unreadable note %s', file.name)
-            notes.append(dict(id=file.stem, title=f'Unreadable note ({file.name})', body='', updated=''))
-    return sorted(notes, key=lambda n: n.get('updated', ''), reverse=True)
-```
-
-**3. Compile every template at startup,** so a running process is a consistent snapshot and a later edit on disk cannot
-cause a 500. Checked on the current templates: 16 compile in about 44 ms, and an edit made afterwards is not seen.
-
-```python
-def preload_templates(app):
-    for name in app.jinja_env.list_templates():
-        app.jinja_env.get_template(name)       # a template that does not compile now fails at startup
-```
-
-**4. CI.** One workflow that runs `ruff check .` and `pytest -m "not integration"` on every push and pull request
-(the integration tests need `bd`; install it from the release, as the Dockerfile does, to include them).
-
-### P2: structure
+### P1: structure
 
 1. **Extract onboarding, links and tags** into a Flask-free `ProjectService` (create, edit links, set tags), leaving views
    that only parse the form and render. Tags and links would then be unit-testable like notes.
@@ -260,10 +252,12 @@ def preload_templates(app):
    ```
 3. **Make `issues.dashboard` build its rows in a function** (`dashboard_rows(snapshots, ...)`) that can be tested without a request.
 
-### P3: polish
+### P2: polish
 
+- Pin the workflow's actions by commit hash and turn on Dependabot for actions, pip and the Docker base image.
+- Move the three inline `style=` attributes into classes, then add a full `Content-Security-Policy`.
 - Type hints and `mypy` on the Flask-free modules, which are small and stable.
-- Break up the long template lines; move the three inline styles into classes.
+- Break up the long template lines (28 of 199 exceed 200 characters).
 - A short-lived cache for the project index if the project count ever reaches the hundreds.
 - A `HEALTHCHECK`, and a slimmer image (the build tools and `git` are only needed to install `bd` and for `bd init`).
 
@@ -278,6 +272,10 @@ def preload_templates(app):
 | Calendar days in the server's time zone | It is the zone `bd` uses to read a date-only due date, so the two always agree. |
 | Project colours from a hash of the ID, clashes resolved oldest first | Stable across machines and when projects are added, and any eight in a row differ. |
 | Host allowlist, not just an Origin check | The Origin check compares against the request's own Host header, which a DNS-rebinding page controls. |
+| Refuse framing on every response | The delete page is a one-click destructive action served by Charter itself, so the Host and Origin checks cannot see a framing attack. |
+| A damaged note is a placeholder, not an error | One hand-edited file must not hide a project's other notes; the placeholder names the file and the file is never overwritten. |
+| Compile templates at startup, only in `wsgi:app` | A running server should be a consistent snapshot; tests and CLI commands should not pay for it. |
+| CI builds and uses the Docker image | A module missing from the image's file list is invisible to unit tests and fatal in production. |
 
 ## 8. What I would still not do
 
