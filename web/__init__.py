@@ -12,6 +12,22 @@ from web import docs, issues, notes, projects, tags
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
+# Sent on every response. Charter never appears inside another page, so framing is refused outright: otherwise a page on
+# another site could frame the delete confirmation and trick a click on its button. Referrers stay on this site so
+# project URLs are not leaked to the documentation sites that tags link to.
+SECURITY_HEADERS = {
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+}
+
+
+def add_security_headers(response):
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
 
 def check_host():
     """Refuse requests whose Host header is not one of ours, which blocks DNS-rebinding attacks.
@@ -58,6 +74,7 @@ def register(app):
         app.register_blueprint(module.bp)
     app.before_request(check_host)
     app.before_request(check_origin)
+    app.after_request(add_security_headers)
     app.add_template_filter(render_markdown, 'md')
     app.add_template_filter(date, 'date')
     app.add_template_filter(day, 'day')
