@@ -8,7 +8,7 @@ Everything lives in plain files in a folder on your machine. There is no databas
 
 ## What you get
 
-- **A project per client**, with the links you use most (CRM record, deal tools, shared folder) one click away.
+- **A project per client**, shown on the Projects page as a collapsed card in its own colour, so a long client list fits on one screen. Open a card for the links you use most (CRM record, deal tools, shared folder) and the project's tags.
 - **Resource tags** that link to the right documentation, set once and shared across projects.
 - **Markdown notes** and **uploaded documents** for each project.
 - **Tasks** backed by [Beads](https://github.com/gastownhall/beads), with an **issues dashboard** that lists every open task across every client, by priority.
@@ -57,6 +57,8 @@ Always start the server as `wsgi:app`, which also starts the background task syn
 ## Using Charter
 
 ### Projects, links and tags
+
+Each project is a card on the Projects page. Cards start collapsed, each outlined in its own colour. Choose a card to open it and see its tags and links, or choose the project's name to go straight to the project. A client keeps its colour when you add others, and any eight clients in a row get eight different colours. Long names are shortened on the card and shown in full on the project page.
 
 Choose **New project**, name the client, and fill in any links you have. Leave the others blank and add them later with **Edit links**. **Add custom link** adds a project-specific link.
 

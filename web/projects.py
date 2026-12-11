@@ -1,6 +1,7 @@
 """The project directory, onboarding, links, and the project page with its tabs."""
 import re
 import shutil
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -26,6 +27,7 @@ from web.tags import selected_tags, tag_directory
 from workspace import delete_project, project_stats
 
 bp = Blueprint('projects', __name__)
+ACCENT_COUNT = 8                   # the colours themselves are the .accent-0 to .accent-7 rules in static/style.css
 LINK_TEMPLATE = Path(__file__).resolve().parents[1] / 'seed/links.json'
 
 
@@ -36,14 +38,35 @@ def links_from_form(doc):
             links[key] = http_url(value, key) if value else ''
 
 
+def accents(projects):
+    """An accent colour number per project id.
+
+    Each project prefers a colour derived from its id, so the same project gets the same colour on any machine. Projects
+    are placed oldest first and a taken colour moves on to the next free one, so any eight projects in a row differ.
+    Adding newer projects never changes an existing project's colour, and deleting one frees its colour for a later
+    project without moving the rest, except any that had been bumped by it.
+    """
+    colours, taken = {}, set()
+    for project in sorted(projects, key=lambda p: (p['created'], p['id'])):
+        if len(taken) == ACCENT_COUNT:
+            taken.clear()                                  # every colour is in use: start another round
+        number = zlib.crc32(project['id'].encode()) % ACCENT_COUNT
+        while number in taken:
+            number = (number + 1) % ACCENT_COUNT
+        taken.add(number)
+        colours[project['id']] = number
+    return colours
+
+
 @bp.get('/')
 def index():
     projects = [summary(p) for p in project_paths(root())]
     projects.sort(key=lambda p: p['created'], reverse=True)
+    colours = accents(projects)                       # from every project, so searching never changes a colour
     query = request.args.get('q', '').strip()
     shown = [p for p in projects if query.casefold() in p['name'].casefold()]
     return render_template('index.html', projects=shown, total=len(projects), query=query,
-                           directory=tag_directory())
+                           directory=tag_directory(), accents=colours)
 
 
 @bp.route('/new', methods=['GET', 'POST'])
