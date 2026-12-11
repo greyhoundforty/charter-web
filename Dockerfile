@@ -13,6 +13,7 @@ RUN (getent group "$CHARTER_GID" || groupadd -g "$CHARTER_GID" charter) && \
     useradd -m -u "$CHARTER_UID" -g "$CHARTER_GID" charter && mkdir /data && chown charter /data
 COPY app.py beads.py bob_client.py chats.py errors.py ids.py storage.py wsgi.py ./
 COPY seed seed
+COPY web web
 COPY templates templates
 COPY static static
 ENV CHARTER_DATA=/data

@@ -10,4 +10,6 @@
 !ids.py
 !static/
 !templates/
+!web/
+web/__pycache__/
 !seed/

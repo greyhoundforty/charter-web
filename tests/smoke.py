@@ -50,7 +50,7 @@ with TemporaryDirectory() as workspace:
     def role():
         return subprocess.check_output(['git', 'config', '--local', 'beads.role'], cwd=tasks, text=True).strip()
     assert role() == 'maintainer'
-    from app import read_note
+    from web.notes import read_note
     path = next((project/'notes').glob('*.md'))
     before = read_note(path)
     edit = first+'/note/'+path.stem

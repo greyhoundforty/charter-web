@@ -2,7 +2,9 @@
 async function refreshIssues() {
   try {
     if (!document.hidden) {
-      const response = await fetch(location.href, {cache: 'no-store'});
+      const url = new URL(location.href);
+      url.searchParams.set('partial', '1');  // count and results only, not the whole page
+      const response = await fetch(url, {cache: 'no-store'});
       if (response.ok) {
         const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
         for (const id of ['issue-results', 'issue-count']) {

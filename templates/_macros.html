@@ -1,0 +1,4 @@
+{% macro icon(name) -%}<span class="icon" aria-hidden="true" style="--icon:url('{{ url_for('static',filename='icons/'+name+'.svg') }}')"></span>{%- endmacro %}
+{% macro linklist(links) %}<div class="linklist">{% for label,href in links.items() %}{% if href %}<a href="{{href}}" rel="noopener noreferrer" target="_blank">{{icon('link')}}{{label}}{{icon('launch')}}</a>{% endif %}{% endfor %}</div>{% endmacro %}
+{% macro taglist(p,directory) %}<div class="taglist">{% for name in p.get('tags', []) if name in directory %}<a href="{{directory[name]}}" target="_blank" rel="noopener noreferrer">{{name}} {{icon('launch')}}</a>{% endfor %}</div>{% endmacro %}
+{% macro issue_count(n) %}<b class="count" id="issue-count">{{n}}</b>{% endmacro %}

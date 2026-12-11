@@ -1,43 +1,12 @@
 {% extends 'base.html' %}{% block title %}Issues dashboard{% endblock %}{% block crumb %}Issues dashboard{% endblock %}
 {% block content %}<section class="hero"><div><div class="eyebrow">{{icon('task')}} ISSUE TRACKING</div><h1>Issues dashboard</h1><p>Beads issues across your projects, ordered by priority.</p></div></section>
+{% include '_issue_composers.html' %}
+<div class="section-head"><h2>Issues {{issue_count(rows|length)}}</h2><form class="inline" method="get"><select aria-label="Project filter" name="project"><option value="">All projects</option>{% for p in projects %}<option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select><select aria-label="Issue status" name="status"><option value="">All statuses</option>{% for value in statuses %}<option value="{{value}}" {% if value==status %}selected{% endif %}>{{value|replace('_',' ')|capitalize}}</option>{% endfor %}</select><button>Filter</button></form></div>
 {% if projects %}
-<details class="panel issue-composer">
-  <summary>Ask Bob</summary>
-  <form method="post" action="{{url_for('dashboard_bob')}}" class="editor">
-    <label>Save conversation to project<select required name="project">
-      {% if not selected and projects|length > 1 %}<option value="">Choose a project</option>{% endif %}
-      {% for p in projects %}<option value="{{p.id}}" {% if p.id==selected %}selected{% endif %}>{{p.name}}</option>{% endfor %}
-    </select></label>
-    <input type="hidden" name="version" value="0"><input type="hidden" name="cid" value="{{new_chat_id}}">
-    <label>Question<textarea required name="question" maxlength="12000" rows="3"></textarea></label>
-    <button>Send to Bob</button>
-  </form>
-</details>
-<details class="panel issue-composer">
-  <summary>New issue</summary>
-  <form method="post" action="{{url_for('new_issue')}}" class="editor">
-    <label>Title<input name="title" maxlength="200" required></label>
-    <label>Project<select name="project" required>
-      {% if not selected and projects|length > 1 %}<option value="">Choose a project</option>{% endif %}
-      {% for p in projects %}<option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}
-    </select></label>
-    <label>Priority<select name="priority">
-      {% for label in ['Critical','High','Medium','Low','Backlog'] %}<option value="{{loop.index0}}" {% if loop.index0==2 %}selected{% endif %}>P{{loop.index0}} · {{label}}</option>{% endfor %}
-    </select></label>
-    <button>Create issue</button>
-  </form>
-</details>
-{% else %}<p><a href="{{url_for('new')}}">Create a project</a> to start tracking issues.</p>{% endif %}
-<div class="section-head"><h2>Issues <b class="count" id="issue-count">{{rows|length}}</b></h2><form class="inline" method="get"><select aria-label="Project filter" name="project"><option value="">All projects</option>{% for p in projects %}<option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select><select aria-label="Issue status" name="status"><option value="">All statuses</option>{% for value in statuses %}<option value="{{value}}" {% if value==status %}selected{% endif %}>{{value|replace('_',' ')|capitalize}}</option>{% endfor %}</select><button>Filter</button></form></div>
-{% if projects %}
-<form method="post" action="{{url_for('sync_issues')}}" class="inline sync-controls">
+<form method="post" action="{{url_for('issues.sync')}}" class="inline sync-controls">
   <input type="hidden" name="project" value="{{selected}}"><input type="hidden" name="status" value="{{status}}">
   <button>Sync now</button><small>Automatic sync every 5 minutes</small>
 </form>{% endif %}
-<div id="issue-results">
-{% if oldest_sync %}<p><small>Oldest project sync in this view · {{oldest_sync|date}}</small></p>{% endif %}
-{% if failed %}<p role="alert">Sync failed for {{failed|join(', ')}}. Showing the last available issues. Use Sync now to retry.</p>{% endif %}
-{% if pending %}<p role="status">Waiting for first sync · {{pending|join(', ')}}</p>{% endif %}
-{% if rows %}<div class="tablewrap"><table><thead><tr><th>Issue</th><th>Project</th><th>Priority</th><th>Status</th></tr></thead><tbody>{% for r in rows %}<tr><td><small>{{r.issue.id}}</small><strong>{{r.issue.title}}</strong></td><td><a href="{{url_for('project',pid=r.project.id,tab='tasks')}}">{{r.project.name}}</a></td><td>P{{r.issue.priority}}</td><td>{{r.issue.status|replace('_',' ')|capitalize}}</td></tr>{% endfor %}</tbody></table></div>{% else %}<section class="empty"><div class="tileicon">{{icon('task')}}</div><h3>{{'No issues loaded yet' if failed or pending else 'No matching issues'}}</h3><p>Change the filters or add a task to a project.</p><a href="/">View projects →</a></section>{% endif %}</div>
+{% include '_issue_results.html' %}
 <script defer src="{{url_for('static', filename='issue-refresh.js')}}"></script>
 {% endblock %}

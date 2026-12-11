@@ -1,11 +1,11 @@
 {% extends 'base.html' %}
 {% block title %}{{chat.turns[0].question|truncate(65)}}{% endblock %}
-{% block crumb %}<a href="{{url_for('project',pid=p.id)}}">{{p.name}}</a> / <a href="{{url_for('conversations',pid=p.id)}}">Bob chats</a>{% endblock %}
+{% block crumb %}<a href="{{url_for('projects.show',pid=p.id)}}">{{p.name}}</a> / <a href="{{url_for('conversations.index',pid=p.id)}}">Bob chats</a>{% endblock %}
 {% block content %}
 <h1>{{chat.turns[0].question|truncate(100)}}</h1>
 {% for turn in chat.turns %}
 <article class="panel">
-  <small>You · {{turn.asked|date}}</small><p style="white-space:pre-wrap">{{turn.question}}</p>
+  <small>You · {{turn.asked|date}}</small><p class="prewrap">{{turn.question}}</p>
   {% if turn.reply %}<small>Bob · {{turn.finished|date}}</small><div class="markdown">{{turn.reply|md|safe}}</div>
   {% elif turn.error %}<p role="alert">{{turn.error}}</p>
   {% else %}<p>Question saved. A reply has not been recorded.</p>{% endif %}

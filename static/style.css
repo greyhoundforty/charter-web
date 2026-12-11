@@ -23,3 +23,4 @@ h1,h2,h3,p{overflow-wrap:anywhere}h1{font-size:clamp(36px,4vw,56px);font-weight:
 .issue-composer .editor{padding-top:18px}
 .issue-composer select{display:block;margin-top:6px;width:100%}
 .sync-controls{margin-bottom:16px}
+.prewrap{white-space:pre-wrap}
