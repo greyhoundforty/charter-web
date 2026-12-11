@@ -16,12 +16,13 @@ from time import sleep, time
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
-from flask import Flask, abort, current_app, redirect, render_template, request, send_from_directory, url_for
+from flask import Flask, current_app, redirect, render_template, request, send_from_directory, url_for
 from markdown_it import MarkdownIt
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, default_exceptions
 from werkzeug.utils import secure_filename
 
 from bob_client import BobError, ask_bob
+from errors import Conflict, DomainError, Forbidden, NotFound, TrackerUnavailable, ValidationError
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def lock(path, filename='.lock'):
 def field(key, limit):
     value = request.form.get(key, '').strip()
     if not value or len(value) > limit:
-        abort(400, f'Enter a {key} between 1 and {limit} characters.')
+        raise ValidationError(f'Enter a {key} between 1 and {limit} characters.')
     return value
 
 
@@ -103,7 +104,7 @@ def bd(path, *args):
                                             'GIT_CEILING_DIRECTORIES': str(path.parent)})
     if result.returncode:
         current_app.logger.error('Beads failed: %s', result.stderr)
-        abort(503, 'The issue tracker could not finish this operation. Please retry.')
+        raise TrackerUnavailable('The issue tracker could not finish this operation. Please retry.')
     return result.stdout
 
 
@@ -154,7 +155,7 @@ def sync_tracker(path, requested):
             return
         try:
             items = json.loads(bd(path/'tasks', 'list', '--all', '--limit', '0', '--json')) or []
-        except (HTTPException, subprocess.TimeoutExpired, OSError, ValueError):
+        except (TrackerUnavailable, subprocess.TimeoutExpired, OSError, ValueError):
             current_app.logger.exception('Issue sync failed for %s', path.name)
             snapshot.update(attempted=time(), failed=True)
             atomic_write(path / _snapshot_file, json.dumps(snapshot))
@@ -205,7 +206,7 @@ def change_issue(path, *args):
 def create_issue(path):
     priority = request.form.get('priority', '2')
     if priority not in ('0', '1', '2', '3', '4'):
-        abort(400, 'Choose a priority from P0 through P4.')
+        raise ValidationError('Choose a priority from P0 through P4.')
     change_issue(path, 'create', '--type=task', '--priority='+priority, '--title='+field('title', 200))
 
 
@@ -233,7 +234,7 @@ def configure_trackers():
 def project_dir(pid):
     path = root() / pid
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', pid) or path.is_symlink() or not (path / 'project.json').is_file():
-        abort(404)
+        raise NotFound()
     return path
 
 
@@ -248,7 +249,7 @@ def http_url(value, label):
     except ValueError:
         valid = False
     if not valid or any(c.isspace() or ord(c) < 32 or c == chr(92) for c in value):
-        abort(400, f'Enter a full HTTP or HTTPS address for {label}.')
+        raise ValidationError(f'Enter a full HTTP or HTTPS address for {label}.')
     return value
 
 
@@ -269,7 +270,7 @@ def add_link(pid):
         target = path / 'links.json'
         links = read_json(target)
         if label.casefold() in {key.casefold() for key in links}:
-            abort(409, 'This link name already exists. Edit its URL in Project links.')
+            raise Conflict('This link name already exists. Edit its URL in Project links.')
         links[label] = value
         atomic_write(target, json.dumps(links, indent=2) + '\n')
     return redirect(url_for('links', pid=pid))
@@ -283,7 +284,7 @@ def tag_directory():
 def tag_name(value):
     name = ' '.join(value.split()).casefold()
     if not name or len(name) > 64:
-        abort(400, 'Enter a tag between 1 and 64 characters.')
+        raise ValidationError('Enter a tag between 1 and 64 characters.')
     return name
 
 
@@ -300,7 +301,7 @@ def tags():
         with lock(root()):
             directory = tag_directory()
             if name in directory and request.form.get('action') != 'edit':
-                abort(409, 'This tag already exists. Use its documentation URL field to edit it.')
+                raise Conflict('This tag already exists. Use its documentation URL field to edit it.')
             directory[name] = url
             atomic_write(root() / 'tags.json', json.dumps(directory, indent=2) + '\n')
         return redirect(url_for('tags'))
@@ -402,7 +403,7 @@ def project(pid):
         snapshot = issue_snapshot(path)
         data = snapshot['items']
     else:
-        abort(404)
+        raise NotFound()
     return render_template('project.html', p=summary(path), tab=tab, items=data, snapshot=snapshot,
                            directory=tag_directory())
 
@@ -410,7 +411,7 @@ def project(pid):
 def conversation_dir(path):
     folder = path / 'conversations'
     if folder.is_symlink():
-        abort(400, 'The conversations folder must be inside the project.')
+        raise ValidationError('The conversations folder must be inside the project.')
     folder.mkdir(exist_ok=True)
     return folder
 
@@ -437,21 +438,22 @@ def conversations(pid):
 def conversation(pid, cid):
     path = project_dir(pid)
     if not re.fullmatch('[a-f0-9]{32}', cid):
-        abort(404)
+        raise NotFound()
     folder = conversation_dir(path)
     target = folder / (cid + '.json')
     if target.is_symlink():
-        abort(404)
+        raise NotFound()
     if request.method == 'POST':
         question = field('question', 12000)
         with (folder / ('.' + cid + '.lock')).open('a') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                abort(409, 'Bob is answering this conversation. Reopen it before sending another question.')
+                raise Conflict('Bob is answering this conversation. '
+                               'Reopen it before sending another question.') from None
             chat = read_json(target) if target.exists() else dict(turns=[])
             if request.form.get('version') != str(len(chat['turns'])):
-                abort(409, 'This conversation has changed. Reopen it to see the saved messages.')
+                raise Conflict('This conversation has changed. Reopen it to see the saved messages.')
             stamp = now()
             turn = dict(question=question, asked=stamp)
             chat['turns'].append(turn)
@@ -465,7 +467,7 @@ def conversation(pid, cid):
             atomic_write(target, json.dumps(chat, indent=2))
         return redirect(url_for('conversation', pid=pid, cid=cid))
     if not target.exists():
-        abort(404)
+        raise NotFound()
     return render_template('conversation.html', p=summary(path), chat=read_json(target), cid=cid)
 
 
@@ -481,12 +483,12 @@ def note(pid, nid):
     path = project_dir(pid)
     target = path/'notes'/f'{nid or uuid4().hex}.md'
     if nid and (not re.fullmatch('[0-9a-f]{32}', nid) or not target.is_file() or target.is_symlink()):
-        abort(404)
+        raise NotFound()
     with lock(path):
         item = read_note(target) if nid else {}
         if request.method == 'POST':
             if nid and request.form.get('version') != item['updated']:
-                abort(409, 'This note changed while you were editing. Reopen it to see the latest version.')
+                raise Conflict('This note changed while you were editing. Reopen it to see the latest version.')
             stamp = now()
             meta = dict(title=field('title', 200), created=item.get('created', stamp), updated=stamp)
             body = request.form.get('body', '').replace('\r\n','\n')
@@ -501,10 +503,10 @@ def upload(pid):
     file = request.files.get('file')
     name = secure_filename(file.filename or '') if file else ''
     if not name:
-        abort(400, 'Choose a file with a valid name.')
+        raise ValidationError('Choose a file with a valid name.')
     with lock(path):
         if (path/name).exists():
-            abort(409, 'A document already has this name. Rename the file and upload again.')
+            raise Conflict('A document already has this name. Rename the file and upload again.')
         with NamedTemporaryFile(dir=path, prefix='.upload-', delete=False) as temp:
             try:
                 file.save(temp)
@@ -519,7 +521,7 @@ def upload(pid):
 def download(pid, name):
     path = project_dir(pid)/'docs'
     if name.startswith('.') or (path/name).is_symlink():
-        abort(404)
+        raise NotFound()
     return send_from_directory(path, name, as_attachment=True)
 
 
@@ -529,7 +531,7 @@ def task(pid):
     tid = request.form.get('close')
     if tid:
         if not re.fullmatch(r'task-[a-z0-9.]+', tid):
-            abort(400)
+            raise ValidationError()
         change_issue(path, 'close', tid)
     else:
         create_issue(path)
@@ -539,7 +541,7 @@ def task(pid):
 def check_origin():
     origin = request.headers.get('Origin')
     if request.method == 'POST' and origin and origin != request.host_url.rstrip('/'):
-        abort(403)
+        raise Forbidden()
 
 
 def render_markdown(body):
@@ -602,6 +604,10 @@ def issues():
                            statuses=['open', 'in_progress', *sorted(statuses - {'open', 'in_progress'})])
 
 
+def domain_error(exc):
+    return error(default_exceptions[exc.status](description=exc.message))
+
+
 def create_app(settings=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -614,5 +620,6 @@ def create_app(settings=None):
     app.add_template_filter(render_markdown, 'md')
     app.add_template_filter(date, 'date')
     app.register_error_handler(HTTPException, error)
+    app.register_error_handler(DomainError, domain_error)
     app.cli.command('configure-trackers')(configure_trackers)
     return app
