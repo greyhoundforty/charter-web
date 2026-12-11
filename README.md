@@ -1,5 +1,7 @@
 # Charter
 
+[![CI](https://github.com/greyhoundforty/charter-web/actions/workflows/ci.yml/badge.svg)](https://github.com/greyhoundforty/charter-web/actions/workflows/ci.yml)
+
 **A local workspace for keeping track of client engagements.** One place per client for the links you always hunt for, the notes you take, the documents you collect, the tasks you owe, and a calendar that shows how often you have actually been in touch.
 
 Everything lives in plain files in a folder on your machine. There is no database server, no account, and nothing leaves your computer.
@@ -174,7 +176,7 @@ Charter is a small Flask application with no database server and no JavaScript f
 .venv/bin/ruff check .
 ```
 
-See [`docs/development.md`](docs/development.md) for how the code is laid out, how tasks are synced, and how this repository tracks its own issues.
+Every push and pull request runs the same lint and tests on Python 3.12 and 3.13, and builds the Docker image and uses it. See [`docs/development.md`](docs/development.md) for how the code is laid out, how tasks are synced, and how this repository tracks its own issues.
 
 ## License
 

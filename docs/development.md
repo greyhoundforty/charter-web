@@ -17,6 +17,15 @@ The suite takes about a minute and a half. Tests marked `integration` run the re
 
 Lint settings (ruff, 120 columns) and pytest settings are in `pyproject.toml`.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, with read-only permissions, and cancels a run that a newer push supersedes.
+
+- **Lint and test** runs `ruff check .` and `python -m pytest` on Python 3.12 and 3.13. It installs the same Beads release as the Dockerfile, checked against the same SHA-256, so the integration tests run for real.
+- **Docker image** builds the image, starts it with a fresh data volume, and checks that the home page loads, a project can be created (which runs `bd init` inside the image), the Engagements and Tasks tabs render, responses carry the security headers, and a foreign `Host` is refused. It exists because a module missing from the image's file list builds fine and crashes on start.
+
+`tests/test_packaging.py` keeps the pieces in step without needing Docker: every top-level module must be copied by the Dockerfile and allowed by `.dockerignore`, CI must pin the same Beads version and checksum as the Dockerfile and the README, and the Python versions in the workflow must match the README. When you upgrade Beads, change the Dockerfile, `.github/workflows/ci.yml` and the README together, and that test will tell you if you missed one.
+
 ## How it is put together
 
 Charter is a Flask application with no database server. Each project is a folder of plain files, and its tasks live in a [Beads](https://github.com/gastownhall/beads) database inside that folder.
