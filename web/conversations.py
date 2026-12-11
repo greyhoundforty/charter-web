@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
-from web.common import chat_service, field, project_dir, summary
+from web.common import chat_service, field, note_repo, project_dir, summary
 
 bp = Blueprint('conversations', __name__)
 
@@ -24,7 +24,8 @@ def index(pid):
 @bp.get('/p/<slug:pid>/conversations/<hex32:cid>')
 def show(pid, cid):
     path = project_dir(pid)
-    return render_template('conversation.html', p=summary(path), chat=chat_service().repo.read(path, cid), cid=cid)
+    return render_template('conversation.html', p=summary(path), chat=chat_service().repo.read(path, cid), cid=cid,
+                           saved=note_repo().sources(path, cid))
 
 
 @bp.post('/p/<slug:pid>/conversations/<hex32:cid>')

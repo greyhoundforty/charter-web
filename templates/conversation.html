@@ -3,10 +3,12 @@
 {% block crumb %}<a href="{{url_for('projects.show',pid=p.id)}}">{{p.name}}</a> / <a href="{{url_for('conversations.index',pid=p.id)}}">Bob chats</a>{% endblock %}
 {% block content %}
 <h1>{{chat.turns[0].question|truncate(100)}}</h1>
+{% if chat.turns|selectattr('reply')|list %}<div class="turn-actions"><a class="button" href="{{url_for('notes.edit',pid=p.id,chat=cid)}}">Save conversation as note</a>{% for n in saved.get(none, []) %}<small>Saved as <a href="{{url_for('notes.edit',pid=p.id,nid=n.id)}}">{{n.title|truncate(50)}}</a></small>{% endfor %}</div>{% endif %}
 {% for turn in chat.turns %}
 <article class="panel">
   <small>You · {{turn.asked|date}}</small><p class="prewrap">{{turn.question}}</p>
   {% if turn.reply %}<small>Bob · {{turn.finished|date}}</small><div class="markdown">{{turn.reply|md|safe}}</div>
+  <div class="turn-actions"><a href="{{url_for('notes.edit',pid=p.id,chat=cid,turn=loop.index0)}}">Save as note</a>{% for n in saved.get(loop.index0, []) %}<small>Saved as <a href="{{url_for('notes.edit',pid=p.id,nid=n.id)}}">{{n.title|truncate(50)}}</a></small>{% endfor %}</div>
   {% elif turn.error %}<p role="alert">{{turn.error}}</p>
   {% else %}<p>Question saved. A reply has not been recorded.</p>{% endif %}
 </article>

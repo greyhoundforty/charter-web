@@ -117,7 +117,7 @@ def test_note_header_stays_a_well_formed_html_comment_whatever_the_title(client,
     header, body = file.read_text().split('\n\n', 1)
     assert header.startswith('<!-- ') and header.endswith(' -->') and header.count('-->') == 1
     assert body == 'visible body'
-    from web.notes import read_note
+    from notes import read_note
     assert read_note(file)['title'] == title                       # the escape round-trips
     shown = client.get(f'/p/{pid}').get_data(as_text=True)
     assert 'a --&gt; b' in shown and 'visible body' in shown

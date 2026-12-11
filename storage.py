@@ -12,6 +12,11 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds')
 
 
+def display_time(value):
+    """An ISO timestamp as shown to people, in UTC."""
+    return datetime.fromisoformat(value).strftime('%b %d, %Y · %H:%M:%S UTC')
+
+
 def read_json(path):
     return json.loads(path.read_text())
 

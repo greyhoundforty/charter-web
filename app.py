@@ -11,6 +11,7 @@ from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from bob_client import AcpBob
 from chats import ChatRepo, ChatService
 from ids import register as register_converters
+from notes import NoteRepo
 from web.common import project_paths
 from workspace import sweep_deleted
 
@@ -51,7 +52,7 @@ def create_app(settings=None, tracker=None, assistant=None):
     syncer = IssueSyncer(cli, IssueSnapshots(), lambda: project_paths(settings.data_dir),
                          interval=settings.sync_seconds, logger=app.logger)
     chats = ChatService(ChatRepo(), assistant or AcpBob())
-    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, chats=chats)
+    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, chats=chats, notes=NoteRepo())
     register_converters(app)
     web.register(app)
 

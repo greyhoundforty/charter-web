@@ -22,6 +22,13 @@ class ChatRepo:
         folder.mkdir(exist_ok=True)
         return folder
 
+    def ids(self, project):
+        """Ids of the project's saved conversations. Does not create the folder."""
+        folder = project / 'conversations'
+        if folder.is_symlink() or not folder.is_dir():
+            return set()
+        return {f.stem for f in folder.glob('*.json') if f.is_file() and not f.is_symlink() and is_hex32(f.stem)}
+
     def doc(self, project, cid):
         """The conversation's JSON document. The file need not exist yet."""
         if not is_hex32(cid):

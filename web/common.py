@@ -60,3 +60,7 @@ def issue_snapshots():
 
 def chat_service():
     return current_app.extensions['charter'].chats
+
+
+def note_repo():
+    return current_app.extensions['charter'].notes

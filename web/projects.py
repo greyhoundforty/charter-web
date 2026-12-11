@@ -16,12 +16,12 @@ from web.common import (
     http_url,
     issue_snapshots,
     issue_tracker,
+    note_repo,
     project_dir,
     project_paths,
     root,
     summary,
 )
-from web.notes import read_note
 from web.tags import selected_tags, tag_directory
 from workspace import delete_project, project_stats
 
@@ -75,8 +75,7 @@ def show(pid):
     data = []
     snapshot = None
     if tab == 'notes':
-        notes = (read_note(f) for f in (path/'notes').glob('*.md') if not f.is_symlink())
-        data = sorted(notes, key=lambda n: n['updated'], reverse=True)
+        data = note_repo().list(path)
     elif tab == 'documents':
         data = sorted(f.name for f in (path/'docs').iterdir()
                       if not f.name.startswith('.') and f.is_file() and not f.is_symlink())
@@ -86,7 +85,7 @@ def show(pid):
     else:
         raise NotFound()
     return render_template('project.html', p=summary(path), tab=tab, items=data, snapshot=snapshot,
-                           directory=tag_directory())
+                           directory=tag_directory(), chat_ids=chat_service().repo.ids(path) if tab == 'notes' else ())
 
 
 @bp.route('/p/<slug:pid>/links', methods=['GET', 'POST'])

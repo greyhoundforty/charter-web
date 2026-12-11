@@ -1,5 +1,4 @@
 """The web layer: one blueprint per capability, plus request hooks, template filters and error pages."""
-from datetime import datetime
 from urllib.parse import urlsplit
 
 from flask import current_app, render_template, request
@@ -7,6 +6,7 @@ from markdown_it import MarkdownIt
 from werkzeug.exceptions import HTTPException, default_exceptions
 
 from errors import DomainError, Forbidden
+from storage import display_time
 from web import conversations, docs, issues, notes, projects, tags
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
@@ -33,7 +33,7 @@ def render_markdown(body):
 
 
 def date(value):
-    return datetime.fromisoformat(value).strftime('%b %d, %Y · %H:%M:%S UTC')
+    return display_time(value)
 
 
 def error(exc):

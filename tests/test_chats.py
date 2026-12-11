@@ -2,27 +2,13 @@ import json
 import threading
 
 import pytest
+from fakes import FakeAssistant
 
 from app import Settings, create_app
 from chats import ChatRepo, ChatService
 from errors import AssistantError, Conflict, NotFound, ValidationError
 
 CID = 'a' * 32
-
-
-class FakeAssistant:
-    def __init__(self):
-        self.calls = []
-        self.error = None
-        self.on_reply = None
-
-    def reply(self, workspace, turns):
-        self.calls.append([dict(t) for t in turns])
-        if self.on_reply:
-            self.on_reply()
-        if self.error:
-            raise self.error
-        return f'answer {len(turns)}'
 
 
 @pytest.fixture

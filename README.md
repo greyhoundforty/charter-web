@@ -63,7 +63,7 @@ project-name-xxxxxxxx/
   project.json       # Display name and creation timestamp
   links.json         # Copied from seed/links.json during onboarding
   docs/              # Uploaded documents
-  notes/             # Markdown files with title and ISO timestamps in an HTML comment
+  notes/             # Markdown files with title, ISO timestamps and optional Bob source in an HTML comment
   tasks/.beads/      # Independent embedded Dolt issue database
 ```
 
@@ -142,6 +142,12 @@ Open **Ask Bob** on the Issues dashboard and choose a project, or open **Bob cha
 Each conversation is a timestamped JSON file under `data/PROJECT_DIRECTORY/conversations/`. Include this directory in project backups. History remains readable independently of Bob. Each Send starts a local `bob acp` process with the selected project as its workspace and supplies the earlier questions and replies from that conversation, newest first up to about 24,000 characters. When older turns are left out, the prompt says how many. Charter requests Ask mode and declines interactive tool approvals.
 
 For live replies, the Charter server needs IBM Bob Shell on its PATH, a signed-in Bob user, and a trusted project workspace. Launch Bob interactively in the project directory to complete sign-in and review workspace trust. On macOS use the native Charter process to access your local installation. The stock Docker image supports viewing saved chats and requires its own Bob installation and configuration to send prompts.
+
+### Saving Bob's answers as notes
+
+Under each Bob reply, **Save as note** opens the note editor with the title set to the first line of the question that produced the reply and the body set to Bob's reply, unchanged. Edit it, for example to drop an opening "Let me look that up", and choose **Save note**. Nothing is saved until you do. **Save conversation as note**, at the top of a chat, does the same for the whole conversation as a Markdown transcript. Replies and questions are quoted as written, and turns that failed are left out.
+
+A note saved this way records where it came from in its header, `"source": {"conversation": "<id>", "turn": 0}`, with no `turn` for a whole conversation. The note shows a **From Bob chat** link back to the conversation. The conversation marks each reply and the conversation itself with **Saved as** links to the notes made from them. Editing a note keeps its source. The note is an independent copy: later edits to it do not change the chat, and the chat is never changed by saving. You can save the same reply more than once.
 
 ### Bob troubleshooting
 
