@@ -50,7 +50,11 @@ def render_markdown(body):
 
 
 def date(value):
-    return display_time(value)
+    """A timestamp as shown to people; blank for a missing or unreadable one, so a damaged note cannot break a page."""
+    try:
+        return display_time(value)
+    except (ValueError, TypeError, AttributeError):
+        return ''
 
 
 def day(value):
