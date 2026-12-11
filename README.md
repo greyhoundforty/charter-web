@@ -1,149 +1,179 @@
-# Charter Web
+# Charter
 
-A local, folder-backed workspace for client projects. The project directory shows each project's saved IBM Sales Cloud, GTM Navigator, and Box links. Open a project to upload documents, write Markdown notes, or manage Beads tasks. The Issues dashboard lists all Beads issues in priority order. Combine the project and status filters to see open, in-progress, or closed work.
+**A local workspace for keeping track of client engagements.** One place per client for the links you always hunt for, the notes you take, the documents you collect, the tasks you owe, and a calendar that shows how often you have actually been in touch.
 
-## Run locally on macOS
+Everything lives in plain files in a folder on your machine. There is no database server, no account, and nothing leaves your computer.
 
-The app and the host Beads CLI can both use the same `./data` directory directly. Use this mode with a Colima SSHFS mount. A host-write/container-read test on that mount lost a disposable issue. Stop any container serving this data before starting the native process.
+![The project directory](docs/screenshots/projects.png)
 
-With Beads 1.3.0 and Python 3.10+ installed, run from the checkout:
+## What you get
+
+- **A project per client**, with the links you use most (CRM record, deal tools, shared folder) one click away.
+- **Resource tags** that link to the right documentation, set once and shared across projects.
+- **Markdown notes** and **uploaded documents** for each project.
+- **Tasks** backed by [Beads](https://github.com/gastownhall/beads), with an **issues dashboard** that lists every open task across every client, by priority.
+- **An engagements calendar** per project. Tasks sit on a month grid by due date, completed work sits on the day it was done, and a 12-month strip shows at a glance which clients you have gone quiet on.
+- **Safe deletion** of projects you no longer need.
+
+| Project page | Engagements calendar |
+|---|---|
+| ![A project page with links, tags and notes](docs/screenshots/project.png) | ![The engagements calendar](docs/screenshots/engagements.png) |
+
+![The issues dashboard](docs/screenshots/issues.png)
+
+## Quick start
+
+### With Docker Compose (recommended)
+
+You need Docker with the Compose plugin.
 
 ```sh
-docker compose stop charter
+git clone https://github.com/greyhoundforty/charter-web.git
+cd charter-web
+printf 'CHARTER_UID=%s\nCHARTER_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+echo 'CHARTER_TZ=Europe/London' >> .env      # use your own time zone
+mkdir -p data
+docker compose up --build -d
+```
+
+Open <http://localhost:8080>. Your data is the `./data` folder.
+
+Set `CHARTER_TZ` to your own [time zone](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) before the first start, so calendar dates match your day, and then leave it alone: see [Time zones](#time-zones).
+
+### Without Docker
+
+You need Python 3 (developed on 3.12 and 3.13) and the Beads CLI, `bd` 1.3.0, on your `PATH`. Install it from the [Beads releases](https://github.com/gastownhall/beads/releases).
+
+```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
 ```
 
-The native app defaults to `./data`. Set `CHARTER_DATA` to use a different host directory. Open [Charter on localhost](http://localhost:8080). To stop a foreground server, press Ctrl-C. If started with `--daemon --pid .venv/charter-web.pid`, run `kill "$(cat .venv/charter-web.pid)"` from the checkout.
+Open <http://localhost:8080>. Data goes in `./data` unless you set `CHARTER_DATA`. Stop the server with Ctrl-C.
 
-### Restart after updating
+Always start the server as `wsgi:app`, which also starts the background task sync, and do not use gunicorn's `--preload`.
 
-Gunicorn loads the code once, and each template is read from disk the first time its page renders. After you pull or switch commits, restart the server. A process left running through an update serves old code with new templates, and project pages fail with HTTP 500 (`BuildError: Could not build url for endpoint ...`). To restart a daemonized server, stop it, wait for it to exit, then start it again:
+## Using Charter
 
-```sh
-kill "$(cat .venv/charter-web.pid)"
-.venv/bin/gunicorn --daemon --pid .venv/charter-web.pid --log-file .venv/charter-web.log \
-  --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
-```
+### Projects, links and tags
 
-Always start the server as `wsgi:app`. It enables the background issue sync, which `app:create_app()` does not. Do not use `--preload`: the sync thread would start in the master process and not survive the fork. The log file records tracebacks for 500 errors. With Docker Compose, rebuild instead: `docker compose up --build -d`.
+Choose **New project**, name the client, and fill in any links you have. Leave the others blank and add them later with **Edit links**. **Add custom link** adds a project-specific link.
 
-### Host names
+Tags describe what a project is about, for example `powervs`. Each new tag links to a documentation search for its name, and **Tag directory** lets you point a tag at a better page once for every project that uses it.
 
-Charter answers only requests addressed to `localhost`, `127.0.0.1` or `::1`. This stops a web page you visit from using DNS rebinding to reach the app on your machine and read or delete projects. To open Charter under another name, such as a LAN or Tailscale host name, list it before starting the server:
+The default link fields come from [`seed/links.json`](seed/links.json), and new tags link to an IBM Cloud documentation search. Both are defaults for IBM Cloud sellers and are easy to change: edit the JSON file, or the `docs_search` function in [`web/tags.py`](web/tags.py).
 
-```sh
-CHARTER_ALLOWED_HOSTS=charter.lan,laptop.local .venv/bin/gunicorn ... wsgi:app
-```
+### Notes and documents
 
-A request to any other name gets a 403 that names this variable. With Docker Compose, set `CHARTER_ALLOWED_HOSTS` in your environment or `.env` file.
+**Notes** are Markdown, shown rendered on the project page, and editing warns you if the note changed since you opened it. **Documents** are any files you upload; they download as attachments.
 
-## Run with Docker Compose
+### Tasks and the issues dashboard
 
-On Linux, use a local bind mount for direct host and container access. On a Mac using Colima with SSHFS, run the native command above for host-side Beads access.
+Each project has its own Beads task list. Add tasks on the project's **Tasks** tab, close them with one click, and see all open work across all clients on the **Issues dashboard**, filtered by project or status.
 
-```sh
-mkdir -p data
-CHARTER_UID=$(id -u) CHARTER_GID=$(id -g) docker compose up --build -d
-```
+Pages read a saved copy of each task list, so they stay fast. The copy refreshes every five minutes in the background and whenever you change a task. **Sync now** refreshes immediately, which is useful after using `bd` on the command line in a project's `tasks` folder.
 
-Open [Charter on localhost](http://localhost:8080). Set `CHARTER_PORT` to change the host port. Compose binds to loopback for single-user access. Compose bind-mounts the local `./data` directory. Set `CHARTER_PROJECTS_DIR` to use a different existing directory. For repeat builds, save `CHARTER_UID` and `CHARTER_GID` with your numeric user and group IDs in the local `.env` file. The host and the container then have the same access to private tracker files.
+### Engagements calendar
 
-## Links and resource tags
+The project's **Engagements** tab puts its tasks on a calendar, for a longer-term view of how often you are engaging with the client.
 
-Use **Edit links → Add custom link** for project-specific URLs. Use **Edit tags** to attach or remove resource tags, or choose tags during onboarding. Each new tag starts with an IBM Cloud Docs search for its name. Open **Tag directory** to set a different documentation URL for every project using that tag. The shared mappings live in `tags.json` at the root of the data directory.
+- An open task sits on its due date. A completed task sits on the day it was closed. Overdue tasks are red.
+- The numbers at the top show your last engagement, the next one scheduled, how many tasks are overdue, and how many you finished in the last 90 days.
+- The **Last 12 months** strip shows done and planned counts per month, so a quiet month stands out. Choose a month to open it.
+- Choose a day to see its tasks. There you can add a task with that date already filled in, move a task to another date, or take it off the calendar without deleting it. Tasks with no date are listed under **Unscheduled tasks** with a **Schedule** button.
+- A due date set outside Charter with `bd update TASK-ID --due 2026-12-20` appears after the next sync.
 
-## Project files
+#### Time zones
 
-Each new project gets a directory under `./data` on the host (mounted at `/data` in the container) named with its project slug and a unique suffix.
+Dates are calendar days in the server's time zone, the same zone `bd` uses to read a date-only due date. Docker containers run in UTC unless you set `CHARTER_TZ` (see the quick start). Choose your zone once: `bd` stores a date-only due date as a moment in the zone it ran in, so changing the zone later moves existing due dates by a day.
+
+### Deleting a project
+
+Open the project and choose **Delete this project…** at the bottom. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
+
+## Your data
+
+Each project is a folder under the data directory:
 
 ```text
-project-name-xxxxxxxx/
-  project.json       # Display name and creation timestamp
-  links.json         # Copied from seed/links.json during onboarding
-  docs/              # Uploaded documents
-  notes/             # Markdown files with title and ISO timestamps in an HTML comment
-  tasks/.beads/      # Independent embedded Dolt issue database
+data/
+  tags.json                  # tag name -> documentation URL, shared by all projects
+  acme-corp-1a2b3c4d/
+    project.json             # name, creation time, tags
+    links.json               # this project's links
+    notes/                   # one Markdown file per note, with a small JSON header
+    docs/                    # uploaded documents
+    tasks/.beads/            # this project's Beads task list (an embedded Dolt database)
+    .charter-issues.json     # saved copy of the task list that pages read
 ```
 
-Projects created by older versions may also contain a `conversations/` folder of saved Bob chats. Charter no longer reads or writes it. The files are left in place, so delete the folder if you do not want them.
+**Back up** by stopping Charter, finishing any `bd` commands, and copying the whole data directory, including hidden files.
 
-Edit `seed/links.json` and rebuild to change the link fields for future projects. Notes display UTC creation and update times. For a consistent backup, stop the service, finish any host-side Beads commands, and copy the entire host data directory including hidden files.
+Do not run a container and a native process on the same data directory at the same time. On macOS with Colima's SSHFS mounts we also saw a task written on the host go missing when read from the container, so run natively there.
 
-## Use Beads directly
+## Configuration
 
-Use Beads 1.3.0 on the host to match the bundled CLI. From the Charter checkout, substitute the folder name shown by `ls data`.
+| Variable | Applies to | Default | What it does |
+|---|---|---|---|
+| `CHARTER_DATA` | native | `./data` | Data directory |
+| `CHARTER_PROJECTS_DIR` | Compose | `./data` | Host folder mounted as the data directory. On macOS it must be somewhere Docker can see, such as under your home folder |
+| `CHARTER_PORT` | Compose | `8080` | Port on `127.0.0.1` |
+| `CHARTER_UID`, `CHARTER_GID` | Compose | `1000` | The user the container runs as, so it owns the files it writes. Set both to your own IDs |
+| `CHARTER_TZ` | Compose | `UTC` | Time zone for calendar dates |
+| `TZ` | native | your machine's | Time zone for calendar dates |
+| `CHARTER_ALLOWED_HOSTS` | both | none | Extra host names Charter will answer to, comma separated. See [Security](#security) |
+
+## Security
+
+Charter is a single-user tool for your own machine. **It has no login.** Anyone who can reach the port can read and change everything.
+
+- It listens on `127.0.0.1` only. Compose publishes the port on loopback.
+- It refuses requests addressed to anything other than `localhost`, `127.0.0.1` or `::1`, which stops a web page you visit from using DNS rebinding to reach it. To use another name, such as a LAN or Tailscale host name, list it in `CHARTER_ALLOWED_HOSTS`. The refusal message tells you so.
+- Form submissions from other web sites are rejected.
+- Do not expose Charter on a network or behind a reverse proxy unless you add authentication in front of it.
+
+## Updating and restarting
+
+After pulling new changes, restart Charter. A server left running through an update mixes old code with new templates, and pages fail with HTTP 500.
 
 ```sh
-ls data
-cd data/PROJECT_DIRECTORY/tasks
-bd ready
-bd create 'Confirm scope' -t task
+docker compose up --build -d                       # Docker: rebuild and restart
 ```
 
-Each tasks directory is a Git repository with its own `beads.role`. Onboarding sets the role to `maintainer`. The dashboard and Tasks tab read a saved issue list from each project's `.charter-issues.json`. The web process (`wsgi:app`) starts a background refresh cycle when it starts, so do not run gunicorn with `--preload`, and reads local Beads trackers every five minutes. Page views only read the saved list. **Sync now** refreshes immediately and respects the dashboard project filter. If a tracker is unavailable, the app keeps its last successful results. The open dashboard updates its results automatically, preserving filters and issue drafts.
-
-Choose **New issue** on the dashboard, enter a title, select a project, and choose P0–P4 (default P2). The new issue is saved to the selected project's Beads tracker and shown in its open issues.
-
-#### Migrating an existing Compose volume
-
-Before recreating the old container with the new Compose file, stop it and copy the data into an empty host directory. The old named volume remains available as a backup.
+For a native daemon, stop it, wait for it to exit, and start it again:
 
 ```sh
-docker compose stop charter
-mkdir data                    # Use a fresh destination
-docker compose cp charter:/data/. ./data
-CHARTER_UID=$(id -u) CHARTER_GID=$(id -g) docker compose build
-docker compose run --rm charter flask --app app configure-trackers
-docker compose up -d
+.venv/bin/gunicorn --daemon --pid .venv/charter-web.pid --log-file .venv/charter-web.log \
+  --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
+kill "$(cat .venv/charter-web.pid)"                # stop it again later
 ```
 
-The migration command preserves explicit project roles. Development issues for Charter itself use the repository's separate Beads workspace in `.beads/`, not the per-project trackers under `data/`.
+The log file records the traceback for any server error.
 
-### Charter's own issues
+## Troubleshooting
 
-The issue database is stored in this GitHub repository under the hidden ref `refs/dolt/data` (plus a `__dolt_remote_info__` branch). It does not appear in the checkout. `.beads/config.yaml` records the remote as `sync.remote`.
+| Symptom | Cause and fix |
+|---|---|
+| A page shows "Internal Server Error" after an update | The server is still running old code. Restart it. |
+| 403 "This host name is not allowed" | You opened Charter by a name other than `localhost` or `127.0.0.1`. Add it to `CHARTER_ALLOWED_HOSTS`. |
+| Docker logs show `PermissionError` creating files in `/data` | The container user cannot write to the data folder. Set `CHARTER_UID` and `CHARTER_GID` to your own IDs. On macOS also keep the data folder under your home folder, because other paths such as `/tmp` are not visible to Docker's VM. |
+| The tasks list says "Sync failed" | `bd` could not read the project's task list. The last good list is kept. Check that `bd` is installed (`bd version`), then use **Sync now**. |
+| Calendar dates are a day off | The server's time zone differs from the one the dates were entered in. See [Time zones](#time-zones). |
+| A task added with `bd` does not appear | Use **Sync now** on the Tasks tab, or wait for the next five-minute sync. |
 
-```sh
-bd bootstrap     # on a fresh clone: restore the database from GitHub
-bd sync          # pull, check for conflicts, and push
-bd dolt push     # publish after you finish work; nothing pushes automatically
-```
+## Development
 
-`.beads/issues.jsonl` is a readable export of the same issues. `bd bootstrap` falls back to it when no Dolt data is found, and `bd init --from-jsonl --prefix charter` restores from it directly. Refresh it with `bd export -o .beads/issues.jsonl` and commit the result. Leave the `__dolt_remote_info__` branch alone, and do not commit `.beads/embeddeddolt/`.
-
-## Engagements calendar
-
-Each project has an **Engagements** tab: its Beads tasks on a calendar, for a longer-term view of how often you are engaging with the client.
-
-- **What appears where.** An open task sits on its due date. A completed task sits on the day it was closed, so the calendar shows both what is planned and what has actually happened. Overdue tasks are red. Open tasks with no due date are listed under **Unscheduled tasks**.
-- **The numbers.** Last engagement, next scheduled, how many tasks are overdue, and how many were done in the last 90 days. Below them, a strip of the last 12 months shows done and planned counts for each month; months with nothing are greyed, so gaps stand out. Choose a month to open it, and use the arrows to move around.
-- **Putting a task on a day.** Choose a day to see its tasks. The form there adds a task with that date already filled in. Each planned task has a date field to move it and a button to take it off the calendar without deleting it. Unscheduled tasks have a date field and a **Schedule** button. The Tasks tab shows each task's due date.
-- **Dates from outside Charter.** The calendar reads the saved task list, so a due date set with `bd update TASK-ID --due 2026-12-20` appears after the next sync (use **Sync now** on the Tasks tab).
-
-Dates are calendar days in the server's time zone, which is the zone `bd` uses to read a date-only due date, so a task due on the 20th shows on the 20th. Docker containers run in UTC by default. With Docker Compose, set `CHARTER_TZ` (for example `CHARTER_TZ=America/New_York`) before starting. Choose your zone once: `bd` stores a date-only due date as a moment in the zone it ran in, so changing the zone later moves existing due dates by a day.
-
-## Delete a project
-
-Open the project and choose **Delete this project…** at the bottom of the page. The confirmation page lists the notes, documents and tasks that will be removed. Choosing **Delete project permanently** removes the project's whole folder, including its Beads tracker. Nothing is kept in a trash folder, so this cannot be undone. Resource tags are shared and stay.
-
-The folder is first renamed to a hidden `.deleting-NAME-xxxxxxxx` name, so the project leaves every list at once, and then removed. If the removal fails part way, Charter says so and names the leftover folder in the data directory, which is safe to delete by hand. Symlinks inside a project are removed, never followed.
-
-## Verification
-
-The smoke test uses temporary project folders and real Beads databases.
-
-```sh
-docker compose run --rm -v "$PWD/tests:/app/tests:ro" charter python tests/smoke.py
-```
-
-To run natively, install the dev tools and run pytest and ruff (needs `bd` on PATH):
+Charter is a small Flask application with no database server and no JavaScript framework. To run the checks:
 
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest          # needs bd on your PATH for the integration tests
 .venv/bin/ruff check .
 ```
 
-Icons are from `@carbon/icons` 11.93.0. Its license is included in `static/icons/LICENSE`.
+See [`docs/development.md`](docs/development.md) for how the code is laid out, how tasks are synced, and how this repository tracks its own issues.
+
+## Credits
+
+Icons are from [`@carbon/icons`](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) 11.93.0; its license is in [`static/icons/LICENSE`](static/icons/LICENSE). Task tracking is by [Beads](https://github.com/gastownhall/beads).

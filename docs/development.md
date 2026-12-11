@@ -1,0 +1,73 @@
+# Development
+
+This is for people changing Charter. To use it, see the [README](../README.md).
+
+## Running the checks
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+.venv/bin/ruff check .
+```
+
+The suite takes about a minute and a half. Tests marked `integration` run the real Beads CLI (`bd` must be on your `PATH`); the rest use a fake tracker and run in milliseconds. Skip the slow ones with `-m "not integration"`.
+
+`tests/smoke.py` is a long end-to-end script against real Beads databases. `tests/test_scripts.py` runs it under pytest in its own interpreter.
+
+Lint settings (ruff, 120 columns) and pytest settings are in `pyproject.toml`.
+
+## How it is put together
+
+Charter is a Flask application with no database server. Each project is a folder of plain files, and its tasks live in a [Beads](https://github.com/gastownhall/beads) database inside that folder.
+
+| Path | Role |
+|---|---|
+| `app.py` | `Settings` and the `create_app()` factory. Also the `flask configure-trackers` command. |
+| `wsgi.py` | The server entry point. Turns on the background task sync. Tests and CLI commands use `create_app()` directly and start no threads. |
+| `web/` | The web layer, one blueprint per area: `projects`, `tags`, `notes`, `docs`, `issues`. `web/common.py` holds form and project helpers, and `web/__init__.py` holds the host and origin checks, template filters and error pages. |
+| `beads.py` | Everything about tasks, with no Flask: `BeadsCLI` (a thin wrapper around `bd`), `IssueSnapshots` (the saved task list per project) and `IssueSyncer` (background and manual refresh, and write-through). |
+| `engagements.py` | The calendar: pure functions that place tasks on days, build the month grid and 12-month strip, and compute the headline numbers. |
+| `notes.py` | The note file format and `NoteRepo`. |
+| `workspace.py` | Whole-project operations: counting what a project holds, and deleting it safely. |
+| `storage.py` | Atomic writes, file locks and `JsonDoc`, a locked read-modify-write of one JSON file. |
+| `ids.py` | The `slug` and `hex32` URL converters and their patterns. |
+| `errors.py` | Domain errors. They carry an HTTP status and never import Flask. The web layer turns them into error pages. |
+| `templates/`, `static/` | Server-rendered pages. The only JavaScript is `static/issue-refresh.js`, which refreshes the issues dashboard. |
+| `seed/links.json` | The link fields a new project starts with. |
+
+Dependencies point one way: `web` uses the Flask-free modules, and those never import `web`. That is why most behaviour can be tested without a request.
+
+### Tasks: reads are cheap, writes go through the syncer
+
+Pages never run `bd`. They read `.charter-issues.json`, a saved copy of the project's task list. Writes (add, close, schedule) call `bd` and fold its answer into the saved copy. `IssueSyncer` also refreshes every project every five minutes and on **Sync now**. It takes a per-project lock and re-checks freshness under it, so several processes can run one safely. A tracker that fails keeps its last good list and is flagged on the dashboard.
+
+### Files, locks and atomicity
+
+- Every write goes through `storage.atomic_write` (write a temporary file, then `os.replace`), so a reader never sees half a file.
+- Read-modify-write of a JSON file goes through `JsonDoc.edit()`, which holds the directory's `.lock` and skips the write if nothing changed.
+- Lock order is `.issue-sync.lock`, then `.lock`. Nothing takes them the other way round.
+- Deleting a project renames its folder to a hidden `.deleting-…` name under both locks, then removes it, and never follows symlinks.
+- IDs that arrive in a URL are validated by the `slug` and `hex32` converters. IDs that arrive in a form are validated where they are used.
+
+### Dates
+
+The calendar shows calendar days in the server's time zone. `bd` reads a date-only `--due` in the same zone, so the two agree wherever the server runs. `tests/test_engagements_web.py` checks this against the real `bd` in UTC, New York and Auckland.
+
+## Restarting during development
+
+Templates are read from disk the first time each page renders, and code is loaded once. After changing either, restart the server, or pages can fail with a mix of old code and new templates. See "Updating and restarting" in the README.
+
+## This repository's own issues
+
+Charter's development issues are tracked with Beads in `.beads/`. That is separate from the per-project task lists under `data/`, which are your users' data and are never committed.
+
+The issue database is stored in this repository's GitHub remote under the hidden ref `refs/dolt/data`, plus a `__dolt_remote_info__` branch that you should leave alone. It does not appear in a normal checkout. `.beads/config.yaml` records the remote as `sync.remote`.
+
+```sh
+bd bootstrap     # on a fresh clone: restore the issue database from the remote
+bd sync          # pull, check for conflicts, and push
+bd dolt push     # publish after you finish work; nothing pushes automatically
+```
+
+`.beads/issues.jsonl` is a readable export of the same issues. `bd bootstrap` falls back to it when no Dolt data is found, and `bd init --from-jsonl --prefix charter` restores from it directly. Refresh it with `bd export -o .beads/issues.jsonl` and commit the result. Do not commit `.beads/embeddeddolt/`.
