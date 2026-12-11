@@ -1,5 +1,104 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Charter Web
 
-# charter-revamp
+A local, folder-backed workspace for client projects. The project directory shows each project's saved IBM Sales Cloud, GTM Navigator, and Box links. Open a project to upload documents, write Markdown notes, or manage Beads tasks. The Issues dashboard lists all Beads issues in priority order. Combine the project and status filters to see open, in-progress, or closed work.
 
-Created in [T3 Code](https://t3.codes).
+## Run locally on macOS
+
+The app and the host Beads CLI can both use the same `./data` directory directly. Use this mode with a Colima SSHFS mount. A host-write/container-read test on that mount lost a disposable issue. Stop any container serving this data before starting the native process.
+
+With Beads 1.3.0 and Python 3.10+ installed, run from the checkout:
+
+```sh
+docker compose stop charter
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket app:app
+```
+
+The native app defaults to `./data`. Set `CHARTER_DATA` to use a different host directory. Open [Charter on localhost](http://localhost:8080). To stop a foreground server, press Ctrl-C. If started with `--daemon --pid .venv/charter-web.pid`, run `kill "$(cat .venv/charter-web.pid)"` from the checkout.
+
+## Run with Docker Compose
+
+On Linux, use a local bind mount for direct host and container access. On a Mac using Colima with SSHFS, run the native command above for host-side Beads access.
+
+```sh
+mkdir -p data
+CHARTER_UID=$(id -u) CHARTER_GID=$(id -g) docker compose up --build -d
+```
+
+Open [Charter on localhost](http://localhost:8080). Set `CHARTER_PORT` to change the host port. Compose binds to loopback for single-user access. Compose bind-mounts the local `./data` directory. Set `CHARTER_PROJECTS_DIR` to use a different existing directory. For repeat builds, save `CHARTER_UID` and `CHARTER_GID` with your numeric user and group IDs in the local `.env` file. The host and the container then have the same access to private tracker files.
+
+## Links and resource tags
+
+Use **Edit links → Add custom link** for project-specific URLs. Use **Edit tags** to attach or remove resource tags, or choose tags during onboarding. Each new tag starts with an IBM Cloud Docs search for its name. Open **Tag directory** to set a different documentation URL for every project using that tag. The shared mappings live in `tags.json` at the root of the data directory.
+
+## Project files
+
+Each new project gets a directory under `./data` on the host (mounted at `/data` in the container) named with its project slug and a unique suffix.
+
+```text
+project-name-xxxxxxxx/
+  project.json       # Display name and creation timestamp
+  links.json         # Copied from seed/links.json during onboarding
+  docs/              # Uploaded documents
+  notes/             # Markdown files with title and ISO timestamps in an HTML comment
+  tasks/.beads/      # Independent embedded Dolt issue database
+```
+
+Edit `seed/links.json` and rebuild to change the link fields for future projects. Notes display UTC creation and update times. For a consistent backup, stop the service, finish any host-side Beads commands, and copy the entire host data directory including hidden files.
+
+## Use Beads directly
+
+Use Beads 1.3.0 on the host to match the bundled CLI. From the Charter checkout, substitute the folder name shown by `ls data`.
+
+```sh
+ls data
+cd data/PROJECT_DIRECTORY/tasks
+bd ready
+bd create 'Confirm scope' -t task
+```
+
+Each tasks directory is a Git repository with its own `beads.role`. Onboarding sets the role to `maintainer`. The dashboard and Tasks tab read a saved issue list from each project's `.charter-issues.json`. Opening either view starts a background refresh cycle in the running web process. It reads local Beads trackers every five minutes. **Sync now** refreshes immediately and respects the dashboard project filter. If a tracker is unavailable, the app keeps its last successful results. The open dashboard updates its results automatically, preserving filters and issue drafts.
+
+Choose **New issue** on the dashboard, enter a title, select a project, and choose P0–P4 (default P2). The new issue is saved to the selected project's Beads tracker and shown in its open issues.
+
+#### Migrating an existing Compose volume
+
+Before recreating the old container with the new Compose file, stop it and copy the data into an empty host directory. The old named volume remains available as a backup.
+
+```sh
+docker compose stop charter
+mkdir data                    # Use a fresh destination
+docker compose cp charter:/data/. ./data
+CHARTER_UID=$(id -u) CHARTER_GID=$(id -g) docker compose build
+docker compose run --rm charter flask --app app configure-trackers
+docker compose up -d
+```
+
+The migration command preserves explicit project roles. Development issues for Charter itself use the repository's separate Beads workspace. To restore its exported issue history on a fresh clone, use `bd init --from-jsonl --prefix charter`.
+
+## Verification
+
+The smoke test uses temporary project folders and real Beads databases.
+
+```sh
+docker compose run --rm -v "$PWD/tests:/app/tests:ro" charter python tests/smoke.py
+```
+
+To run natively, install the dev tools and run pytest and ruff (needs `bd` on PATH):
+
+```sh
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+.venv/bin/ruff check .
+```
+
+Icons are from `@carbon/icons` 11.93.0. Its license is included in `static/icons/LICENSE`.
+
+## Project conversations with Bob
+
+Open **Ask Bob** on the Issues dashboard and choose a project, or open **Bob chats** within the project. Charter saves the question before starting Bob and records the reply or failure in the same conversation. Search any past question in the project’s Bob chats, open the thread, and send a follow-up.
+
+Each conversation is a timestamped JSON file under `data/PROJECT_DIRECTORY/conversations/`. Include this directory in project backups. History remains readable independently of Bob. Each Send starts a local `bob acp` process with the selected project as its workspace and supplies the earlier questions and replies from that conversation. Charter requests Ask mode and declines interactive tool approvals.
+
+For live replies, the Charter server needs IBM Bob Shell on its PATH, a signed-in Bob user, and a trusted project workspace. Launch Bob interactively in the project directory to complete sign-in and review workspace trust. On macOS use the native Charter process to access your local installation. The stock Docker image supports viewing saved chats and requires its own Bob installation and configuration to send prompts.

@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Tag directory{% endblock %}{% block crumb %}Tag directory{% endblock %}
+{% block content %}
+<h1>Tag directory</h1>
+<p>Choose the documentation link a tag opens across all projects.</p>
+<form method="post" class="panel editor">
+  <h2>Add tag</h2>
+  <label>Tag name<input name="tag" maxlength="64" placeholder="e.g. powervs" required></label>
+  <label>Documentation URL (optional)<input name="url" type="url" placeholder="Defaults to IBM Cloud Docs search"></label>
+  <button>Add tag {{icon('add')}}</button>
+</form>
+{% for name,href in directory|dictsort %}
+<form method="post" class="panel editor tag-editor">
+  <h2>{{name}}</h2><input type="hidden" name="tag" value="{{name}}">
+  <label>Documentation URL<input name="url" type="url" value="{{href}}"></label>
+  <div class="actions"><button name="action" value="edit">Save link</button><a target="_blank" rel="noopener noreferrer" href="{{href}}">Open documentation {{icon('launch')}}</a></div>
+</form>
+{% endfor %}
+{% endblock %}

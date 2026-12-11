@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!app.py
+!bob_client.py
+!static/
+!templates/
+!seed/

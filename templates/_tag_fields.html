@@ -1,0 +1,8 @@
+<fieldset class="tag-fields">
+  <legend>Project tags</legend>
+  {% for name in directory|sort %}
+  <label class="choice"><input type="checkbox" name="tag" value="{{name}}" {% if p and name in p.get('tags', []) %}checked{% endif %}> {{name}}</label>
+  {% endfor %}
+  <label>New tag<input name="new_tag" maxlength="64" placeholder="e.g. powervs"></label>
+  <small>New tags link to IBM Cloud Docs search. Customize their URLs in the tag directory.</small>
+</fieldset>

@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block title %}{{'Edit links' if p else 'New project'}}{% endblock %}{% block crumb %}Projects / {{self.title()}}{% endblock %}
+{% block content %}<h1>{{self.title()}}</h1><form method="post" class="panel editor">{% if not p %}<label>Project name<input name="name" maxlength="120" required autofocus></label>{% endif %}<h2>Project links</h2><p>Leave any link blank to add it later.</p>{% for label,value in links.items() %}<label>{{label}}<input type="url" placeholder="https://" name="href:{{label}}" value="{{value}}"></label>{% endfor %}{% if not p %}{% include '_tag_fields.html' %}{% endif %}<div class="actions"><button class="button">{{'Save links' if p else 'Create project'}}</button><a href="{{url_for('project',pid=p.id) if p else '/'}}">Cancel</a></div></form>
+{% if p %}
+<form method="post" action="{{url_for('add_link',pid=p.id)}}" class="panel editor tag-editor">
+  <h2>Add custom link</h2>
+  <label>Link name<input name="label" required maxlength="120" placeholder="e.g. Architecture diagram"></label>
+  <label>URL<input type="url" name="url" required placeholder="https://"></label>
+  <button>Add link {{icon('add')}}</button>
+</form>{% endif %}
+{% endblock %}

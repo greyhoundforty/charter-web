@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Edit project tags{% endblock %}
+{% block crumb %}<a href="{{url_for('project',pid=p.id)}}">{{p.name}}</a> / Tags{% endblock %}
+{% block content %}
+<h1>Edit project tags</h1>
+<form method="post" class="panel editor">
+  {% include '_tag_fields.html' %}
+  <div class="actions"><button>Save tags</button><a href="{{url_for('project',pid=p.id)}}">Cancel</a></div>
+</form>
+{% endblock %}
