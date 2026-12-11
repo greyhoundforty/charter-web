@@ -11,11 +11,11 @@ ARG CHARTER_UID=1000
 ARG CHARTER_GID=1000
 RUN (getent group "$CHARTER_GID" || groupadd -g "$CHARTER_GID" charter) && \
     useradd -m -u "$CHARTER_UID" -g "$CHARTER_GID" charter && mkdir /data && chown charter /data
-COPY app.py bob_client.py errors.py ids.py storage.py ./
+COPY app.py beads.py bob_client.py errors.py ids.py storage.py wsgi.py ./
 COPY seed seed
 COPY templates templates
 COPY static static
 ENV CHARTER_DATA=/data
 USER charter
 EXPOSE 8080
-CMD ["gunicorn","--no-control-socket","--bind","0.0.0.0:8080","--workers","1","--threads","4","--timeout","120","app:create_app()"]
+CMD ["gunicorn","--no-control-socket","--bind","0.0.0.0:8080","--workers","1","--threads","4","--timeout","120","wsgi:app"]

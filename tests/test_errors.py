@@ -35,7 +35,7 @@ def test_tracker_failure_is_503(client, monkeypatch):
 
     def fail(*args, **kwargs):
         raise TrackerUnavailable('The issue tracker could not finish this operation. Please retry.')
-    monkeypatch.setattr('app.bd', fail)
+    monkeypatch.setattr('beads.BeadsCLI.run', fail)
     response = client.post(f'/p/{pid}/tasks', data={'title': 'x'})
     assert response.status_code == 503
     assert b'Please retry' in response.data

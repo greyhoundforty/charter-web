@@ -12,7 +12,7 @@ With Beads 1.3.0 and Python 3.10+ installed, run from the checkout:
 docker compose stop charter
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket 'app:create_app()'
+.venv/bin/gunicorn --bind 127.0.0.1:8080 --threads 4 --timeout 120 --no-control-socket wsgi:app
 ```
 
 The native app defaults to `./data`. Set `CHARTER_DATA` to use a different host directory. Open [Charter on localhost](http://localhost:8080). To stop a foreground server, press Ctrl-C. If started with `--daemon --pid .venv/charter-web.pid`, run `kill "$(cat .venv/charter-web.pid)"` from the checkout.
@@ -58,7 +58,7 @@ bd ready
 bd create 'Confirm scope' -t task
 ```
 
-Each tasks directory is a Git repository with its own `beads.role`. Onboarding sets the role to `maintainer`. The dashboard and Tasks tab read a saved issue list from each project's `.charter-issues.json`. Opening either view starts a background refresh cycle in the running web process. It reads local Beads trackers every five minutes. **Sync now** refreshes immediately and respects the dashboard project filter. If a tracker is unavailable, the app keeps its last successful results. The open dashboard updates its results automatically, preserving filters and issue drafts.
+Each tasks directory is a Git repository with its own `beads.role`. Onboarding sets the role to `maintainer`. The dashboard and Tasks tab read a saved issue list from each project's `.charter-issues.json`. The web process (`wsgi:app`) starts a background refresh cycle when it starts, so do not run gunicorn with `--preload`, and reads local Beads trackers every five minutes. Page views only read the saved list. **Sync now** refreshes immediately and respects the dashboard project filter. If a tracker is unavailable, the app keeps its last successful results. The open dashboard updates its results automatically, preserving filters and issue drafts.
 
 Choose **New issue** on the dashboard, enter a title, select a project, and choose P0–P4 (default P2). The new issue is saved to the selected project's Beads tracker and shown in its open issues.
 

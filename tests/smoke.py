@@ -73,8 +73,8 @@ with TemporaryDirectory() as workspace:
     assert 'Confirm scope' not in page('/issues?project='+second.split('/')[-1])
     import json
 
-    from app import bd
-    tid = json.loads(bd(project/'tasks','list','--json'))[0]['id']
+    from beads import BeadsCLI
+    tid = json.loads(BeadsCLI().run(project,'list','--json'))[0]['id']
     subprocess.run(['bd','update',tid,'--status','in_progress'], cwd=tasks, check=True)
     post('/issues/sync', {'project':project.name, 'status':'in_progress'})
     assert 'Confirm scope' in page('/issues?status=in_progress')
@@ -87,12 +87,12 @@ with TemporaryDirectory() as workspace:
     assert 'Confirm scope' in page('/issues?status=closed')
     assert 'Confirm scope' in page(first+'?tab=tasks')
     from unittest.mock import patch
-    with patch('app.bd', side_effect=AssertionError('Unexpected Beads cache miss')):
+    with patch('beads.BeadsCLI.run', side_effect=AssertionError('Unexpected Beads cache miss')):
         assert 'Confirm scope' in page(first+'?tab=tasks')
     # A separate CLI process updates a tracker after the web cache is warm.
     host_issue = json.loads(subprocess.check_output(
         ['bd', 'create', '--title=Host task', '--type=task', '--json'], cwd=tasks, text=True))
-    with patch('app.bd', side_effect=AssertionError('GET should only read snapshots')):
+    with patch('beads.BeadsCLI.run', side_effect=AssertionError('GET should only read snapshots')):
         assert 'Host task' not in page('/issues')
     post('/issues/sync', {})
     assert 'Host task' in page('/issues')
@@ -100,7 +100,7 @@ with TemporaryDirectory() as workspace:
     post('/issues/sync', {})
     assert 'Host task' not in page('/issues?status=open')
     subprocess.run(['git', 'config', '--local', 'beads.role', 'contributor'], cwd=tasks, check=True)
-    from app import configure_tracker
+    from beads import configure_tracker
     configure_tracker(tasks)
     assert role() == 'contributor'
     print('PASS: two projects, links, Markdown, timestamps, uploads, Beads, filter and closure')

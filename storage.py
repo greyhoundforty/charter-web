@@ -4,7 +4,12 @@ import fcntl
 import json
 import os
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from tempfile import NamedTemporaryFile
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds')
 
 
 def read_json(path):

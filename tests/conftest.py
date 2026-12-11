@@ -10,7 +10,7 @@ from app import Settings, create_app  # noqa: E402
 
 @pytest.fixture
 def app(tmp_path):
-    app = create_app(Settings(tmp_path))
+    app = create_app(Settings(tmp_path, background_sync=False))
     app.testing = True
     return app
 

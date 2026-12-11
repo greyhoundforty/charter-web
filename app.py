@@ -4,14 +4,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from threading import Lock, Thread
-from time import sleep, time
+from time import time
+from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
@@ -20,11 +18,12 @@ from markdown_it import MarkdownIt
 from werkzeug.exceptions import HTTPException, default_exceptions
 from werkzeug.utils import secure_filename
 
+from beads import PRIORITIES, BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from bob_client import BobError, ask_bob
-from errors import Conflict, DomainError, Forbidden, NotFound, TrackerUnavailable, ValidationError
+from errors import Conflict, DomainError, Forbidden, NotFound, ValidationError
 from ids import is_hex32, is_slug
 from ids import register as register_converters
-from storage import JsonDoc, atomic_write, lock, read_json
+from storage import JsonDoc, atomic_write, lock, now, read_json
 
 
 @dataclass(frozen=True)
@@ -32,10 +31,11 @@ class Settings:
     data_dir: Path
     sync_seconds: int = 300
     max_upload: int = 25 * 1024 * 1024
+    background_sync: bool = False  # the server entry point (wsgi.py) turns this on
 
     @classmethod
-    def from_env(cls):
-        return cls(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve())
+    def from_env(cls, **overrides):
+        return cls(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve(), **overrides)
 
 
 class Routes:
@@ -72,10 +72,6 @@ LINK_TEMPLATE = Path(__file__).parent / 'seed/links.json'
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec='microseconds')
-
-
 def field(key, limit):
     value = request.form.get(key, '').strip()
     if not value or len(value) > limit:
@@ -83,130 +79,29 @@ def field(key, limit):
     return value
 
 
-def bd(path, *args):
-    result = subprocess.run(['bd', *args], cwd=path, capture_output=True, text=True,
-                            timeout=90, env={**os.environ, 'BEADS_DIR': str(path / '.beads'),
-                                            'GIT_CEILING_DIRECTORIES': str(path.parent)})
-    if result.returncode:
-        current_app.logger.error('Beads failed: %s', result.stderr)
-        raise TrackerUnavailable('The issue tracker could not finish this operation. Please retry.')
-    return result.stdout
-
-
-_snapshot_file = '.charter-issues.json'
-
-
-class SyncWorker:
-    """Per-app issue reader pool and periodic sync thread."""
-
-    def __init__(self, interval):
-        self.interval = interval
-        self.readers = ThreadPoolExecutor(max_workers=3)
-        self._lock = Lock()
-        self._thread = None
-
-    def start(self, app):
-        with self._lock:
-            if self._thread is None:
-                self._thread = Thread(target=periodic_sync, args=(app, self), name='charter-issue-sync', daemon=True)
-                self._thread.start()
-
-
-def sync_worker():
-    return current_app.extensions['charter_sync']
-
-
-def project_paths():
-    return [p for p in root().iterdir() if not p.name.startswith('.') and not p.is_symlink()
+def project_paths(data_dir):
+    return [p for p in data_dir.iterdir() if not p.name.startswith('.') and not p.is_symlink()
             and (p / 'project.json').is_file()]
 
 
-def issue_snapshot(path):
-    try:
-        return read_json(path / _snapshot_file)
-    except (FileNotFoundError, ValueError):
-        return dict(items=[], synced=None, attempted=0, failed=False)
+def issue_tracker():
+    return current_app.extensions['charter'].tracker
 
 
-def save_snapshot(path, items):
-    snapshot = dict(items=items, synced=now(), attempted=time(), failed=False)
-    atomic_write(path / _snapshot_file, json.dumps(snapshot))
+def issue_syncer():
+    return current_app.extensions['charter'].syncer
 
 
-def sync_tracker(path, requested):
-    with lock(path, '.issue-sync.lock'):
-        snapshot = issue_snapshot(path)
-        if snapshot['attempted'] >= requested:
-            return
-        try:
-            items = json.loads(bd(path/'tasks', 'list', '--all', '--limit', '0', '--json')) or []
-        except (TrackerUnavailable, subprocess.TimeoutExpired, OSError, ValueError):
-            current_app.logger.exception('Issue sync failed for %s', path.name)
-            snapshot.update(attempted=time(), failed=True)
-            atomic_write(path / _snapshot_file, json.dumps(snapshot))
-        else:
-            save_snapshot(path, items)
-
-
-def sync_projects(paths, requested):
-    app = current_app._get_current_object()
-
-    def in_context(path):
-        with app.app_context():  # pool threads do not inherit the caller's app context
-            sync_tracker(path, requested)
-
-    futures = [sync_worker().readers.submit(in_context, path) for path in paths]
-    for future in futures:
-        future.result()
-
-
-def periodic_sync(app, worker):
-    with app.app_context():
-        while True:
-            try:
-                sync_projects(project_paths(), time() - worker.interval)
-            except Exception:
-                current_app.logger.exception('Periodic issue sync could not finish')
-            sleep(worker.interval)
-
-
-def start_sync_worker():
-    sync_worker().start(current_app._get_current_object())
-
-
-def change_issue(path, *args):
-    with lock(path, '.issue-sync.lock'):
-        result = json.loads(bd(path/'tasks', *args, '--json'))
-        snapshot = issue_snapshot(path)
-        if snapshot['synced']:
-            updates = result if isinstance(result, list) else [result]
-            items = {i['id']: i for i in snapshot['items']}
-            items.update((i['id'], i) for i in updates)
-            snapshot['items'] = list(items.values())
-            atomic_write(path / _snapshot_file, json.dumps(snapshot))
-    if not snapshot['synced']:
-        sync_tracker(path, time())
+def issue_snapshots():
+    return issue_syncer().snapshots
 
 
 def create_issue(path):
     priority = request.form.get('priority', '2')
-    if priority not in ('0', '1', '2', '3', '4'):
+    if priority not in PRIORITIES:
         raise ValidationError('Choose a priority from P0 through P4.')
-    change_issue(path, 'create', '--type=task', '--priority='+priority, '--title='+field('title', 200))
-
-
-def configure_tracker(path):
-    # A nested Git repository keeps Beads configuration local to this project,
-    # including when the host storage directory lives inside the Charter checkout.
-    if not (path / '.git').exists():
-        subprocess.run(['git', 'init', '--quiet'], cwd=path, check=True)
-    role = subprocess.run(['git', 'config', '--local', '--get', 'beads.role'],
-                          cwd=path, stdout=subprocess.DEVNULL)
-    if role.returncode == 1:
-        subprocess.run(['git', 'config', '--local', 'beads.role', 'maintainer'],
-                       cwd=path, check=True)
-    else:
-        role.check_returncode()
+    title = field('title', 200)
+    issue_syncer().change(path, lambda: issue_tracker().create(path, title, priority))
 
 
 def configure_trackers():
@@ -315,7 +210,7 @@ def project_tags(pid):
 
 @routes.get('/')
 def index():
-    projects = [summary(p) for p in project_paths()]
+    projects = [summary(p) for p in project_paths(root())]
     projects.sort(key=lambda p: p['created'], reverse=True)
     query = request.args.get('q', '').strip()
     shown = [p for p in projects if query.casefold() in p['name'].casefold()]
@@ -338,10 +233,9 @@ def new():
             (path / folder).mkdir()
         shutil.copyfile(LINK_TEMPLATE, path / 'links.json')
         links_from_form(JsonDoc(path / 'links.json'))
-        configure_tracker(path / 'tasks')
-        bd(path / 'tasks', 'init', '--quiet', '--non-interactive', '--skip-hooks', '--skip-agents', '-p', 'task')
+        issue_tracker().init(path)
         JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=selected_tags()))
-        save_snapshot(path, [])
+        issue_snapshots().save(path, [])
         path.rename(root() / pid)
     return redirect(url_for('project', pid=pid))
 
@@ -374,8 +268,7 @@ def project(pid):
         data = sorted(f.name for f in (path/'docs').iterdir()
                       if not f.name.startswith('.') and f.is_file() and not f.is_symlink())
     elif tab == 'tasks':
-        start_sync_worker()
-        snapshot = issue_snapshot(path)
+        snapshot = issue_snapshots().read(path)
         data = snapshot['items']
     else:
         raise NotFound()
@@ -507,7 +400,7 @@ def task(pid):
     if tid:
         if not re.fullmatch(r'task-[a-z0-9.]+', tid):
             raise ValidationError()
-        change_issue(path, 'close', tid)
+        issue_syncer().change(path, lambda: issue_tracker().close(path, tid))
     else:
         create_issue(path)
     return redirect(url_for('project', pid=pid, tab='tasks'))
@@ -541,8 +434,8 @@ def new_issue():
 @routes.post('/issues/sync')
 def sync_issues():
     selected = request.form.get('project', '')
-    paths = [project_dir(selected)] if selected else project_paths()
-    sync_projects(paths, time())
+    paths = [project_dir(selected)] if selected else project_paths(root())
+    issue_syncer().sync_all(paths, time())
     if selected and request.form.get('view') == 'tasks':
         return redirect(url_for('project', pid=selected, tab='tasks'))
     return redirect(url_for('issues', project=selected, status=request.form.get('status', '')))
@@ -550,16 +443,15 @@ def sync_issues():
 
 @routes.get('/issues')
 def issues():
-    start_sync_worker()
     rows, failed, pending, stamps = [], [], [], []
-    projects = sorted((summary(p) for p in project_paths()), key=lambda p:p['name'].casefold())
+    projects = sorted((summary(p) for p in project_paths(root())), key=lambda p:p['name'].casefold())
     selected = request.args.get('project', '')
     status = request.args.get('status', '')
     statuses = {'open', 'in_progress', 'blocked', 'deferred', 'closed'}
     for p in projects:
         if selected and selected != p['id']:
             continue
-        snapshot = issue_snapshot(root() / p['id'])
+        snapshot = issue_snapshots().read(root() / p['id'])
         if snapshot['failed']:
             failed.append(p['name'])
         elif not snapshot['synced']:
@@ -583,13 +475,17 @@ def domain_error(exc):
     return error(default_exceptions[exc.status](description=exc.message))
 
 
-def create_app(settings=None):
+def create_app(settings=None, tracker=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings
-    app.extensions['charter_sync'] = SyncWorker(settings.sync_seconds)
+    cli = tracker or BeadsCLI(logger=app.logger)
+    snapshots = IssueSnapshots()
+    syncer = IssueSyncer(cli, snapshots, lambda: project_paths(settings.data_dir),
+                         interval=settings.sync_seconds, logger=app.logger)
+    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer)
     register_converters(app)
     routes.register(app)
     app.before_request(check_origin)
@@ -598,4 +494,6 @@ def create_app(settings=None):
     app.register_error_handler(HTTPException, error)
     app.register_error_handler(DomainError, domain_error)
     app.cli.command('configure-trackers')(configure_trackers)
+    if settings.background_sync:
+        syncer.start()  # one thread per process; sync() re-checks freshness under a per-project lock
     return app
