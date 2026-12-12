@@ -24,12 +24,15 @@ class Settings:
     background_sync: bool = False  # the server entry point (wsgi.py) turns this on
     preload_templates: bool = False  # so does this: see web.preload_templates
     allowed_hosts: tuple = LOCAL_HOSTS
+    meetings_dir: Path | None = None  # where the Power Automate flow writes the daily meetings files
 
     @classmethod
     def from_env(cls, **overrides):
         extra = tuple(h.strip().lower() for h in os.getenv('CHARTER_ALLOWED_HOSTS', '').split(',') if h.strip())
+        meetings = os.getenv('CHARTER_MEETINGS_DIR', '').strip()
         settings = dict(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve(),
-                        allowed_hosts=LOCAL_HOSTS + extra)
+                        allowed_hosts=LOCAL_HOSTS + extra,
+                        meetings_dir=Path(meetings).expanduser().resolve() if meetings else None)
         return cls(**{**settings, **overrides})
 
 
