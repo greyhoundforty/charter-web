@@ -22,6 +22,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ATTENDEES = 50
 LIMITS = dict(title=200, body=5000)
 DEFAULT_LIMIT = 300
+MIN_WORD = 3          # shorter keywords and project names match too much to be useful
 SCHEDULE_FIELDS = ('series', 'title', 'start', 'end', 'day', 'location', 'organizer', 'attendees', 'body')
 
 
@@ -60,6 +61,8 @@ def _meeting(raw, log, zone=None):
     if not isinstance(raw, dict):
         log.warning('Skipping a meeting that is not an object')
         return None
+    if raw.get('isCancelled') is True:
+        return None
     ident = _text(raw.get('id'), 1000)
     start = _when(raw.get('start'), zone)
     if not ident or start is None:
@@ -91,21 +94,38 @@ def parse_file(path, log=default_log):
     return [m for m in (_meeting(raw, log, zone) for raw in doc['meetings']) if m]
 
 
+def _has_word(text, word):
+    """Whether ``word`` is in ``text`` as a whole word (so 'ai' is not found in 'maintenance')."""
+    return len(word) >= MIN_WORD and re.search(r'(?<!\w)' + re.escape(word) + r'(?!\w)', text) is not None
+
+
+def _domain_words(attendees):
+    return {label for a in attendees for domain in re.findall(r'@([\w.-]+)', a.casefold())
+            for label in domain.split('.')}
+
+
 def suggest(meeting, projects, rules):
     """The project this meeting probably belongs to, or None. ``projects`` maps project id to name.
 
-    First hit wins: the meeting's recurring series, then a keyword the user confirmed for a project, then a
-    project name in the title. A rule that points at a project that no longer exists is ignored.
+    First hit wins: the meeting's recurring series, then a keyword the user confirmed for a project, then the
+    project's name in the title, then the project's first name word as a part of an attendee's e-mail domain
+    (``acme`` for ``sam@acme.com``). Matches are whole words of at least three characters. A rule that points
+    at a project that no longer exists is ignored.
     """
     series = rules.get('series', {}).get(meeting.get('series') or '')
     if series in projects:
         return series
     title = meeting.get('title', '').casefold()
     for pid, words in rules.get('keywords', {}).items():
-        if pid in projects and any(word in title for word in words):
+        if pid in projects and any(_has_word(title, word) for word in words):
             return pid
     for pid, name in projects.items():
-        if name.casefold() in title:
+        if _has_word(title, name.casefold()):
+            return pid
+    domains = _domain_words(meeting.get('attendees', []))
+    for pid, name in projects.items():
+        first = name.casefold().split()[0] if name.split() else ''
+        if len(first) >= MIN_WORD and first in domains:
             return pid
     return None
 
@@ -196,6 +216,7 @@ class MeetingStore:
             found.update(project=project_id, dismissed=False)
             series = found.get('series')
         word = keyword.strip().casefold()[:60]
+        word = word if len(word) >= MIN_WORD else ''
         with self._rules().edit() as rules:
             if series:
                 rules['series'][series] = project_id
@@ -205,6 +226,14 @@ class MeetingStore:
     def unassign(self, key):
         """Take a meeting off its project and back to the Inbox, forgetting its task and note links."""
         self._change(key, project='', dismissed=False, task='', note='')
+
+    def dismiss_all(self, projects):
+        """Dismiss every meeting in the Inbox (not those on a project). Returns how many."""
+        with self._doc().edit() as doc:
+            waiting = [m for m in doc['meetings'].values() if not m['dismissed'] and m['project'] not in projects]
+            for found in waiting:
+                found['dismissed'] = True
+        return len(waiting)
 
     def restore(self, key):
         self._change(key, dismissed=False)
@@ -218,11 +247,11 @@ class MeetingStore:
         self._change(key, **fields)
 
     def inbox(self, projects):
-        """Meetings still to place, with the suggested project (or None) as ``suggestion``, oldest first."""
+        """Meetings still to place, newest first, with the suggested project (or None) as ``suggestion``."""
         rules = self._rules().read()
         waiting = [dict(m, key=k, suggestion=suggest(m, projects, rules)) for k, m in self.all().items()
                    if not m['dismissed'] and m['project'] not in projects]
-        return sorted(waiting, key=lambda m: m['start'])
+        return sorted(waiting, key=lambda m: m['start'], reverse=True)
 
     def dismissed(self):
         return sorted((dict(m, key=k) for k, m in self.all().items() if m['dismissed'] and not m['project']),

@@ -25,6 +25,16 @@ document called "do before sharing widely" are also done and verified (section 6
 listing, templates compiled at startup, and CI. What remains is smaller and mostly about shape: two workflows still live
 in views, the templates are dense, and there are almost no type hints.
 
+### Meetings (added after the last revision)
+
+`meetings.py` imports the daily files that a Power Automate flow writes to OneDrive, with no Flask import and no network
+access. `MeetingStore` keeps meetings and the user's choices under `data/.meetings/`, `suggest()` proposes a project (a
+suggestion is never applied without a click), and `MeetingImporter` runs on the same timer pattern as `IssueSyncer`. A
+whole-branch review before merging found nine real problems, all fixed with tests: one bad file stopped all imports, a
+failed read was recorded as done, UTC times landed on the wrong day, a double press made two tasks, and an invite's
+agenda could load a tracking image from a note. The lesson for the next integration is to treat every field of an
+outside file as hostile and to test the time zone first.
+
 ## 2. The system today
 
 ```
@@ -32,6 +42,7 @@ charter-web/
 ├── app.py            Settings + create_app() + the configure-trackers command            (63 lines)
 ├── wsgi.py           server entry point: create_app(background_sync=True)
 ├── beads.py          BeadsCLI, IssueSnapshots, IssueSyncer; no Flask import             (180)
+├── meetings.py       Outlook meetings import, store and suggestions; no Flask
 ├── engagements.py    calendar logic: pure functions over the saved task list; no Flask   (178)
 ├── notes.py          note file format + NoteRepo; no Flask                               (75)
 ├── workspace.py      project statistics and safe deletion; no Flask                      (65)

@@ -1,5 +1,6 @@
 {% extends 'base.html' %}{% block title %}Meetings{% endblock %}{% block crumb %}Meetings{% endblock %}
-{% block content %}<h1>Meetings inbox <b class="count">{{waiting|length}}</b></h1>
+{% block content %}<div class="spread"><h1>Meetings inbox <b class="count">{{waiting|length}}</b></h1>
+{% if waiting %}<form method="post" action="{{url_for('meetings.dismiss_all')}}"><button>Dismiss all {{waiting|length}}</button></form>{% endif %}</div>
 <p class="hint">Meetings from your calendar that are not on a project yet. Confirm a suggestion or pick a project; later meetings in the same series are suggested the same project.</p>
 {% if not folder_ok %}<p class="hint alert">The meetings folder is not available. Check that OneDrive is synced and the folder is mounted.</p>{% endif %}
 {% for m in waiting %}<section class="panel meeting">

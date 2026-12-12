@@ -22,6 +22,7 @@ Make a **Scheduled cloud flow** that runs every day at about 06:00, then add thr
    | `organizer` | Organizer |
    | `attendees` | `item()?['requiredAttendees']` (a `;`-separated string; Charter splits it) |
    | `body` | Body preview |
+   | `isCancelled` | Is cancelled (optional; Charter skips cancelled meetings) |
 
 3. **Create file** (OneDrive for Business). Folder: the one Charter will read. File name: `meetings-@{formatDateTime(utcNow(),'yyyy-MM-dd')}.json`. File content:
 
@@ -71,7 +72,7 @@ Charter imports at startup and every five minutes. A meeting already imported ke
 
 ## 4. Using it
 
-Open **Meetings** in the sidebar. Each new meeting shows a suggested project when its recurring series was confirmed before, when a confirmed keyword is in its title, or when a project's name is in its title. Confirm the suggestion or pick a project, and add a title keyword if you want future meetings with it matched. Assigned meetings appear on the project's Engagements calendar. Select a day, then use **Make task** (a task due that day), **Add note** (a note with the time, attendees and agenda; the agenda sits in a code block, so nothing in an invite is rendered) or **Unassign** (back to the Inbox). **Dismiss** in the Inbox hides a meeting, and the Dismissed list has a **Restore** button. If you delete a project, its meetings return to the Inbox.
+Open **Meetings** in the sidebar. Each new meeting shows a suggested project when its recurring series was confirmed before, when a confirmed keyword is in its title, when a project's name is in its title, or when the first word of a project's name is part of an attendee's e-mail domain (`acme` for `sam@acme.com`). Matches are whole words of at least three characters. The newest meetings come first, and **Dismiss all** clears the Inbox. Confirm the suggestion or pick a project, and add a title keyword if you want future meetings with it matched. Assigned meetings appear on the project's Engagements calendar. Select a day, then use **Make task** (a task due that day), **Add note** (a note with the time, attendees and agenda; the agenda sits in a code block, so nothing in an invite is rendered) or **Unassign** (back to the Inbox). **Dismiss** in the Inbox hides a meeting, and the Dismissed list has a **Restore** button. If you delete a project, its meetings return to the Inbox.
 
 ## Docker
 

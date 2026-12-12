@@ -6,7 +6,6 @@ from errors import NotFound, ValidationError
 from meetings import note_for
 from storage import lock
 from web.common import (
-    field,
     issue_syncer,
     issue_tracker,
     meeting_store,
@@ -41,12 +40,23 @@ def inbox():
 
 @bp.post('/meetings/<hex32:key>/assign')
 def assign(key):
-    pid = field('project', 120)
+    # A Confirm button comes before the dropdown in the form, so when both send a project the later one is the
+    # person's pick: it is what they chose in the dropdown, even if Enter pressed the Confirm button.
+    picked = [v.strip() for v in request.form.getlist('project') if v.strip()]
+    if not picked or len(picked[-1]) > 120:
+        raise ValidationError('Choose a project.')
+    pid = picked[-1]
     project_dir(pid)
     keyword = request.form.get('keyword', '').strip()
     if len(keyword) > 60:
         raise ValidationError('Keep the keyword under 60 characters.')
     meeting_store().assign(key, pid, keyword)
+    return redirect(url_for('meetings.inbox'))
+
+
+@bp.post('/meetings/dismiss-all')
+def dismiss_all():
+    meeting_store().dismiss_all(project_names())
     return redirect(url_for('meetings.inbox'))
 
 

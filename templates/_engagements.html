@@ -36,7 +36,8 @@
         <a class="daynum" {% if c.today %}aria-current="date" {% endif %}href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" aria-label="{{c.day.strftime('%A, %B %d')}}{{', ' ~ c.tasks|length ~ (' task' if c.tasks|length==1 else ' tasks') if c.tasks}}{{', ' ~ meet|length ~ (' meeting' if meet|length==1 else ' meetings') if meet}}{{', selected' if c.selected}}">{{c.day.day}}</a>
         {% for i in c.tasks[:3] %}<a class="chip {{i.kind}}{{' overdue' if i.overdue}}" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" title="{{i.title}}">{{i.title|truncate(26)}}</a>{% endfor %}
         {% for mt in meet[:2] %}<a class="chip meeting" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" title="{{mt.title}}">{{mt.start[11:16]}} {{mt.title|truncate(20)}}</a>{% endfor %}
-        {% if c.tasks|length>3 %}<a class="more" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}">+{{c.tasks|length-3}} more</a>{% endif %}
+        {% set hidden = (c.tasks|length-3 if c.tasks|length>3 else 0) + (meet|length-2 if meet|length>2 else 0) %}
+        {% if hidden %}<a class="more" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}">+{{hidden}} more</a>{% endif %}
       </td>{% endfor %}</tr>{% endfor %}</tbody>
   </table>
 
@@ -58,7 +59,7 @@
       <div class="inline">
         {% if mt.task %}<small>Task created</small>{% else %}<form method="post" action="{{url_for('meetings.make_task',pid=p.id,key=mt.key)}}"><button>Make task</button></form>{% endif %}
         <form method="post" action="{{url_for('meetings.unassign',pid=p.id,key=mt.key)}}"><button>Unassign</button></form>
-        {% if mt.note %}<small>Note added</small>{% else %}<form method="post" action="{{url_for('meetings.make_note',pid=p.id,key=mt.key)}}"><button>Add note</button></form>{% endif %}
+        {% if mt.note %}<a href="{{url_for('notes.edit',pid=p.id,nid=mt.note)}}">Note added</a>{% else %}<form method="post" action="{{url_for('meetings.make_note',pid=p.id,key=mt.key)}}"><button>Add note</button></form>{% endif %}
       </div>
     </div>{% endfor %}
     {% if not cal.day_items and not day_meetings %}<p>Nothing on this day yet.</p>{% endif %}

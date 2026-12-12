@@ -255,3 +255,38 @@ def test_dismissed_meetings_can_be_restored(make):
     assert 'Confirm' in client.get('/meetings').get_data(as_text=True) or 'Choose a project' in client.get(
         '/meetings').get_data(as_text=True)
     assert 'Restore' not in client.get('/meetings').get_data(as_text=True)
+
+
+def test_enter_key_in_the_form_prefers_the_picked_project(make):
+    app = make(item())
+    client = app.test_client()
+    suggested = new_project(client, 'Acme Corp')
+    picked = new_project(client, 'Other Co')
+    key = key_of(app)
+    client.post(f'/meetings/{key}/assign', data={'project': [suggested, picked]})     # button, then dropdown
+    assert app.extensions['charter'].meetings.all()[key]['project'] == picked
+    app.extensions['charter'].meetings.unassign(key)
+    client.post(f'/meetings/{key}/assign', data={'project': [suggested, '']})         # Confirm clicked
+    assert app.extensions['charter'].meetings.all()[key]['project'] == suggested
+
+
+def test_dismiss_all_button(make):
+    app = make(item(id='a'), item(id='b', title='Other'))
+    client = app.test_client()
+    assert 'Dismiss all' in client.get('/meetings').get_data(as_text=True)
+    assert client.post('/meetings/dismiss-all').status_code == 302
+    assert 'Assign' not in client.get('/meetings').get_data(as_text=True)
+
+
+def test_day_panel_links_to_the_note_and_more_counts_meetings(make):
+    items = [item(id=f'm{i}', title=f'Meeting {i}', start=f'2026-12-14T0{i}:00:00') for i in range(1, 6)]
+    app = make(*items)
+    client = app.test_client()
+    pid = new_project(client)
+    for i in range(1, 6):
+        client.post(f'/meetings/{key_of(app, f"m{i}")}/assign', data={'project': pid})
+    client.post(f'/p/{pid}/meetings/{key_of(app, "m1")}/note')
+    page = tab(client, pid)
+    nid = app.extensions['charter'].meetings.all()[key_of(app, 'm1')]['note']
+    assert f'href="/p/{pid}/note/{nid}"' in page
+    assert '+3 more' in page                                            # five meetings, two shown in the cell

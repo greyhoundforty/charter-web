@@ -329,3 +329,45 @@ def test_reassigning_to_another_project_clears_old_links(store, inbox_dir):
     store.link(key, task='task-2')
     store.assign(key, 'beta')                       # same project: links stay
     assert store.all()[key]['task'] == 'task-2'
+
+
+# --- minors from the review ---
+
+def test_cancelled_meetings_are_not_imported(tmp_path):
+    path = write(tmp_path, items=[meeting(id='gone', isCancelled=True), meeting(id='kept', isCancelled=False)])
+    assert [m['id'] for m in meetings.parse_file(path)] == ['kept']
+
+
+def test_suggest_matches_whole_words_only():
+    rules = dict(series={}, keywords={'acme': ['cloud', 'ai']})
+    assert meetings.suggest(dict(series='', title='Clouds forecast'), {'acme': 'Acme'}, rules) is None
+    assert meetings.suggest(dict(series='', title='Cloud workshop'), {'acme': 'Acme'}, rules) == 'acme'
+    assert meetings.suggest(dict(series='', title='AI workshop'), {'acme': 'Acme'}, rules) is None   # too short
+    assert meetings.suggest(dict(series='', title='Edit it today'), {'it': 'IT'}, {}) is None     # too short to match
+    assert meetings.suggest(dict(series='', title='Acmeville visit'), {'acme': 'Acme'}, {}) is None
+
+
+def test_short_keywords_are_not_remembered(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.assign(key, 'acme', keyword='ai')
+    assert store._rules().read()['keywords'] == {}
+
+
+def test_suggest_uses_attendee_domains():
+    projects = {'acme': 'Acme Corp', 'beta': 'Beta Labs'}
+    m = dict(series='', title='Weekly sync', attendees=['Sam <sam@acme.com>'])
+    assert meetings.suggest(m, projects, {}) == 'acme'
+    assert meetings.suggest(dict(m, attendees=['x@notacme.com', 'y@mail.example.org']), projects, {}) is None
+    assert meetings.suggest(dict(m, attendees=['z@eu.beta.io']), projects, {}) == 'beta'
+
+
+def test_inbox_is_newest_first_and_dismiss_all_only_touches_the_inbox(store, inbox_dir):
+    items = [meeting(id='a', start='2026-12-14T09:00:00'), meeting(id='b', start='2026-12-15T09:00:00'),
+             meeting(id='c', start='2026-12-13T09:00:00')]
+    load(store, inbox_dir, items)
+    keys = {m['id']: k for k, m in store.all().items()}
+    assert [m['id'] for m in store.inbox(PROJECTS)] == ['b', 'a', 'c']
+    store.assign(keys['a'], 'acme')
+    assert store.dismiss_all(PROJECTS) == 2
+    assert store.inbox(PROJECTS) == [] and store.all()[keys['a']]['project'] == 'acme'
+    assert not store.all()[keys['a']]['dismissed']
