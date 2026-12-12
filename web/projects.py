@@ -71,11 +71,12 @@ def index():
                            directory=tag_directory(), accents=colours)
 
 
-def create_project(name, tags=(), links_from_request=False):
+def create_project(name, tags=lambda: [], links_from_request=False):
     """Create a project folder with its Beads tracker, and return its id.
 
     The folder is built under a hidden scratch name and renamed into place at the end, so a failure part way
-    leaves no half-made project in the listing.
+    leaves no half-made project in the listing. ``tags`` is called once the links and the tracker have succeeded,
+    because choosing tags can add them to the shared directory and a failed creation must not leave those behind.
     """
     slug = secure_filename(name).lower().replace('_', '-')
     slug = re.sub('[^a-z0-9-]', '', slug)[:48].strip('-') or 'project'
@@ -89,7 +90,7 @@ def create_project(name, tags=(), links_from_request=False):
         if links_from_request:
             links_from_form(JsonDoc(path / 'links.json'))
         issue_tracker().init(path)
-        JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=list(tags)))
+        JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=tags()))
         issue_snapshots().save(path, [])
         path.rename(root() / pid)
     return pid
@@ -100,7 +101,7 @@ def new():
     if request.method == 'GET':
         return render_template('form.html', links=read_json(LINK_TEMPLATE), directory=tag_directory())
     name = field('name', 120)
-    return redirect(url_for('projects.show', pid=create_project(name, selected_tags(), links_from_request=True)))
+    return redirect(url_for('projects.show', pid=create_project(name, selected_tags, links_from_request=True)))
 
 
 @bp.get('/p/<slug:pid>')

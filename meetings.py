@@ -136,17 +136,28 @@ def suggest(meeting, projects, rules):
 
 
 TITLE_PREFIX = re.compile(r'^\s*(?:\[[^\]]*\]\s*|(?:re|fwd?|fw)\s*:\s*)+', re.IGNORECASE)
-TITLE_BREAK = re.compile(r'\s*(?::|\s[-–—|]\s|\swith\s)\s*', re.IGNORECASE)
+TITLE_BREAK = re.compile(r':\s|\s[-–—|]\s|\swith\s', re.IGNORECASE)
+GENERIC_WORDS = frozenset(
+    'a and call catch catchup check checkin demo discussion follow in intro kickoff meeting point review session '
+    'standup sync the touch touchpoint up weekly'.split())
 
 
 def guess_project_name(title):
-    """A starting point for a new project's name: the title without "[EXTERNAL]" or "Re:", up to the first break.
+    """A starting point for a new project's name, for the user to edit.
 
-    Breaks are a colon, a dash or bar with spaces around it, or the word "with". It is only a guess for the user
-    to edit.
+    The title loses "[EXTERNAL]" and "Re:" prefixes and is cut at the first break: a colon followed by a space, a
+    dash or bar with spaces around it, or the word "with". After a generic start ("Meeting with Acme") the name is
+    what follows "with" instead.
     """
-    stripped = TITLE_PREFIX.sub('', title or '')
-    return TITLE_BREAK.split(stripped, maxsplit=1)[0].strip()[:60]
+    text = ' '.join(TITLE_PREFIX.sub('', title or '').split())
+    found = TITLE_BREAK.search(text)
+    if not found:
+        return text[:60].rstrip()
+    head, tail = text[:found.start()], text[found.end():]
+    if found.group().strip().casefold() == 'with' and tail and set(head.casefold().split()) <= GENERIC_WORDS:
+        found = TITLE_BREAK.search(tail)
+        head = tail[:found.start()] if found else tail
+    return head[:60].rstrip()
 
 
 def by_day(items):

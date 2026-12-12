@@ -398,9 +398,22 @@ def test_first_word_shared_by_two_projects_is_not_suggested():
     ('FinWebTech Migration Options with Primaryio', 'FinWebTech Migration Options'),
     ('Kronos and IBM follow up meeting', 'Kronos and IBM follow up meeting'),
     ('Fwd: Cockroach Labs | weekly', 'Cockroach Labs'),
+    ('Meeting with Acme', 'Acme'),
+    ('Sync with Acme Corp: weekly', 'Acme Corp'),
+    ('Standup 10:30', 'Standup 10:30'),
+    ('Acme\tKick:  off', 'Acme Kick'),
+    ('  Acme   Corp   review ', 'Acme Corp review'),
     ('', ''),
     ('Re: ', ''),
     ('x' * 300, 'x' * 60),
 ])
 def test_guess_project_name(title, guess):
     assert meetings.guess_project_name(title) == guess
+
+
+def test_guess_project_name_is_fast_on_hostile_titles():
+    import time
+    start = time.perf_counter()
+    for hostile in (' ' * 20000, '[' * 20000, 'Re: ' * 5000, ' -' * 10000, ' wit' * 5000):
+        meetings.guess_project_name(hostile)
+    assert time.perf_counter() - start < 1

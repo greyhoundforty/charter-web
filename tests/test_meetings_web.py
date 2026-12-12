@@ -328,3 +328,61 @@ def test_new_project_form_still_works(make):
     client = make().test_client()
     assert client.post('/new', data={'name': 'Plain Project', 'tags': ''}).status_code == 302
     assert 'Plain Project' in client.get('/').get_data(as_text=True)
+
+
+def test_pressing_create_twice_makes_one_project(make):
+    app = make(item())
+    client = app.test_client()
+    key = key_of(app)
+    data_dir = app.config['CHARTER'].data_dir
+
+    def projects():
+        return [p for p in data_dir.iterdir() if not p.name.startswith('.')]
+
+    client.post(f'/meetings/{key}/create-project', data={'name': 'Newco'})
+    client.post(f'/meetings/{key}/create-project', data={'name': 'Newco'})
+    assert len(projects()) == 1
+
+
+def test_stale_tab_does_not_move_a_placed_meeting(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    client.post(f'/p/{pid}/meetings/{key}/note')
+    before = app.extensions['charter'].meetings.all()[key]
+    client.post(f'/meetings/{key}/create-project', data={'name': 'Other'})
+    after = app.extensions['charter'].meetings.all()[key]
+    assert (after['project'], after['note']) == (pid, before['note']) and before['note']
+    assert len([p for p in app.config['CHARTER'].data_dir.iterdir() if not p.name.startswith('.')]) == 1
+
+
+def test_meeting_of_a_deleted_project_can_get_a_new_project(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    client.post(f'/p/{pid}/delete')
+    client.post(f'/meetings/{key}/create-project', data={'name': 'Newco'})
+    assert app.extensions['charter'].meetings.all()[key]['project'].startswith('newco-')
+
+
+def test_failed_assign_removes_the_new_project(make, monkeypatch):
+    app = make(item())
+    client = app.test_client()
+    store = app.extensions['charter'].meetings
+    monkeypatch.setattr(store, 'assign', lambda *a, **k: (_ for _ in ()).throw(OSError('disk')))
+    with pytest.raises(OSError):
+        client.post(f'/meetings/{key_of(app)}/create-project', data={'name': 'Newco'})
+    assert not [p for p in app.config['CHARTER'].data_dir.iterdir() if not p.name.startswith('.')]
+
+
+def test_failed_project_creation_does_not_save_new_tags(make):
+    app = make()
+    client = app.test_client()
+    bad = client.post('/new', data={'name': 'X', 'new_tag': 'brandnew', 'IBM Sales Cloud': 'javascript:x'})
+    assert bad.status_code == 400 and 'brandnew' not in client.get('/tags').get_data(as_text=True)
+    app.extensions['charter'].tracker.fail = True
+    assert client.post('/new', data={'name': 'X', 'new_tag': 'brandnew'}).status_code == 503
+    assert 'brandnew' not in client.get('/tags').get_data(as_text=True)
+    app.extensions['charter'].tracker.fail = False
+    assert client.post('/new', data={'name': 'X', 'new_tag': 'brandnew'}).status_code == 302
+    assert 'brandnew' in client.get('/tags').get_data(as_text=True)

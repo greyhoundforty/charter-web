@@ -15,7 +15,7 @@
     <input name="keyword" maxlength="60" placeholder="Title keyword (optional)" aria-label="Title keyword to remember">
     <button>Assign</button>
   </form>
-  <details class="newproject"><summary>New project…</summary>
+  <details class="newproject"><summary aria-label="New project from {{m.title}}">New project…</summary>
     <form method="post" action="{{url_for('meetings.create_project_for',key=m.key)}}" class="inline">
       <input name="name" value="{{guess(m.title)}}" maxlength="120" required aria-label="Name of the new project for {{m.title}}">
       <button>Create and assign</button>

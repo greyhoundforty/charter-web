@@ -18,6 +18,7 @@ from web.common import (
 )
 from web.issues import back_to_calendar
 from web.projects import create_project
+from workspace import delete_project
 
 bp = Blueprint('meetings', __name__)
 
@@ -59,12 +60,25 @@ def assign(key):
 
 @bp.post('/meetings/<hex32:key>/create-project')
 def create_project_for(key):
-    """Make a new project for a meeting and put the meeting on it, so new clients start from the Inbox."""
-    store = meeting_store()
+    """Make a new project for a meeting and put the meeting on it, so new clients start from the Inbox.
+
+    A meeting that already sits on a project is left alone: a repeat press or an old browser tab must not make a
+    second project or move it.
+    """
     name = field('name', 120)
-    if key not in store.all():
-        raise NotFound()
-    store.assign(key, create_project(name))
+    store = meeting_store()
+    with acting(None, key):
+        found = store.all().get(key)
+        if found is None:
+            raise NotFound()
+        if found['project'] and (root() / found['project'] / 'project.json').is_file():
+            return redirect(url_for('meetings.inbox'))
+        pid = create_project(name)
+        try:
+            store.assign(key, pid)
+        except Exception:
+            delete_project(root() / pid)         # no empty project left behind when the meeting cannot be placed
+            raise
     return redirect(url_for('meetings.inbox'))
 
 
