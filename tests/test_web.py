@@ -39,7 +39,7 @@ def test_every_endpoint_used_by_a_template_exists(app):
 
 def test_endpoints_are_grouped_by_blueprint(app):
     assert {name.split('.')[0] for name in app.view_functions} - {'static'} == {
-        'projects', 'tags', 'notes', 'docs', 'issues'}
+        'projects', 'tags', 'notes', 'docs', 'issues', 'meetings'}
 
 
 def test_pages_render_with_shared_macros(client, pid):
