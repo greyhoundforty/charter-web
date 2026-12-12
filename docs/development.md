@@ -36,6 +36,7 @@ Charter is a Flask application with no database server. Each project is a folder
 | `wsgi.py` | The server entry point. Turns on the background task sync. Tests and CLI commands use `create_app()` directly and start no threads. |
 | `web/` | The web layer, one blueprint per area: `projects`, `tags`, `notes`, `docs`, `issues`. `web/common.py` holds form and project helpers, and `web/__init__.py` holds the host and origin checks, template filters and error pages. |
 | `beads.py` | Everything about tasks, with no Flask: `BeadsCLI` (a thin wrapper around `bd`), `IssueSnapshots` (the saved task list per project) and `IssueSyncer` (background and manual refresh, and write-through). |
+| `meetings.py` | Meetings from the daily OneDrive files: parse and validate a file, store meetings and the user's project choices under `data/.meetings/`, suggest a project, and a background importer. |
 | `engagements.py` | The calendar: pure functions that place tasks on days, build the month grid and 12-month strip, and compute the headline numbers. |
 | `notes.py` | The note file format and `NoteRepo`. |
 | `workspace.py` | Whole-project operations: counting what a project holds, and deleting it safely. |

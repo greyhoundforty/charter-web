@@ -92,6 +92,10 @@ The project's **Engagements** tab puts its tasks on a calendar, for a longer-ter
 
 Dates are calendar days in the server's time zone, the same zone `bd` uses to read a date-only due date. Docker containers run in UTC unless you set `CHARTER_TZ` (see the quick start). Choose your zone once: `bd` stores a date-only due date as a moment in the zone it ran in, so changing the zone later moves existing due dates by a day.
 
+### Meetings from Outlook
+
+Optionally, a Power Automate flow can write your day's meetings to a OneDrive folder, and Charter shows them in an **Inbox** where you assign each one to a project. Assigned meetings appear on the project's calendar, and you can turn one into a task or a note. Set `CHARTER_MEETINGS_DIR` to turn it on. [Setting up the flow](docs/meetings-flow.md) covers the flow, the file format and Docker.
+
 ### Deleting a project
 
 Open the project and choose **Delete this project…** at the bottom. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
@@ -126,6 +130,7 @@ Do not run a container and a native process on the same data directory at the sa
 | `CHARTER_UID`, `CHARTER_GID` | Compose | `1000` | The user the container runs as, so it owns the files it writes. Set both to your own IDs |
 | `CHARTER_TZ` | Compose | `UTC` | Time zone for calendar dates |
 | `TZ` | native | your machine's | Time zone for calendar dates |
+| `CHARTER_MEETINGS_DIR` | native, Docker | off | Folder that holds the daily `meetings-*.json` files. In Docker it is the path inside the container, `/meetings` with the override in [the flow guide](docs/meetings-flow.md#docker) |
 | `CHARTER_ALLOWED_HOSTS` | both | none | Extra host names Charter will answer to, comma separated. See [Security](#security) |
 
 ## Security
