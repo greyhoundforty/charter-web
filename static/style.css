@@ -67,3 +67,8 @@ article.card{position:relative;padding:0;border:2px solid var(--accent,var(--lin
 .meeting{margin:0 0 14px}.meeting .inline{margin-top:12px}.meeting h3{margin:4px 0}.meeting form+form{margin-top:8px}.alert{color:#da1e28}
 .chip.meeting{border-color:#8a3ffc;background:#f6f2ff}.meeting-entry .inline{gap:10px}
 .newproject{margin:12px 0 0}.newproject summary{cursor:pointer;color:#0043ce;font-size:14px}.newproject form{margin-top:8px}
+.titlerow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.titlerow h1{margin:0}.titlerow .taglist,.titlerow .taglist:not(:empty){margin:0}
+.addtag summary{list-style:none;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;color:#0043ce;background:#fff}
+.addtag summary::-webkit-details-marker{display:none}.addtag summary:hover,.addtag[open] summary{background:#edf5ff}.addtag{position:relative}.addtag form{position:absolute;left:0;top:36px;z-index:5;width:max-content;max-width:90vw;background:#fff;border:1px solid var(--line);padding:12px;box-shadow:0 4px 12px rgba(0,0,0,.15)}
+.trash{margin-left:auto;display:inline-grid;place-items:center;width:36px;height:36px;color:#525252}.trash:hover,.trash:focus-visible{color:#da1e28;background:#fff1f1}.trash .icon{width:20px;height:20px}
+.project-head{margin-bottom:8px}.project-head p{margin:12px 0 0}

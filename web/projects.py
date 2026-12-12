@@ -10,7 +10,7 @@ from flask import Blueprint, redirect, render_template, request, url_for
 from werkzeug.utils import secure_filename
 
 from engagements import calendar_context
-from errors import Conflict, NotFound
+from errors import Conflict, NotFound, ValidationError
 from meetings import by_day
 from storage import JsonDoc, now, read_json
 from web.common import (
@@ -25,7 +25,7 @@ from web.common import (
     root,
     summary,
 )
-from web.tags import selected_tags, tag_directory
+from web.tags import docs_search, selected_tags, tag_directory, tag_doc, tag_name
 from workspace import delete_project, project_stats
 
 bp = Blueprint('projects', __name__)
@@ -161,6 +161,28 @@ def edit_tags(pid):
             meta['tags'] = names
         return redirect(url_for('projects.show', pid=pid))
     return render_template('project_tags.html', p=summary(path), directory=tag_directory())
+
+
+@bp.post('/p/<slug:pid>/tags/add')
+def add_tag(pid):
+    """Add tags to a project without touching the ones it has: one picked from the directory and/or a new one."""
+    path = project_dir(pid)
+    names = []
+    chosen = request.form.get('tag', '').strip()
+    if chosen:
+        if chosen not in tag_directory():
+            raise ValidationError('Choose a tag from the list, or type a new one.')
+        names.append(chosen)
+    if request.form.get('new_tag', '').strip():
+        names.append(tag_name(request.form['new_tag']))
+    if not names:
+        raise ValidationError('Choose or type a tag to add.')
+    with tag_doc().edit() as directory:
+        for name in names:
+            directory.setdefault(name, docs_search(name))
+    with JsonDoc(path / 'project.json').edit() as meta:
+        meta['tags'] = sorted(set(meta.get('tags', [])) | set(names))
+    return redirect(url_for('projects.show', pid=pid))
 
 
 @bp.route('/p/<slug:pid>/delete', methods=['GET', 'POST'])

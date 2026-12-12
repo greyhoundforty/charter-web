@@ -98,7 +98,7 @@ Optionally, a Power Automate flow can write your day's meetings to a OneDrive fo
 
 ### Deleting a project
 
-Open the project and choose **Delete this project…** at the bottom. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
+Open the project and choose the trash can icon at the top right. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
 
 ## Your data
 
