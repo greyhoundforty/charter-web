@@ -21,7 +21,7 @@ Everything lives in plain files in a folder on your machine. There is no databas
 |---|---|
 | ![A project page with links, tags and notes](docs/screenshots/project.png) | ![The engagements calendar](docs/screenshots/engagements.png) |
 
-![The Task Dashboard](docs/screenshots/issues.png)
+![The Task Dashboard](docs/screenshots/tasks.png)
 
 ## Quick start
 
