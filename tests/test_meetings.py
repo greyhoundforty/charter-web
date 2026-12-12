@@ -81,3 +81,72 @@ def test_settings_reads_meetings_dir_from_env(tmp_path, monkeypatch):
     monkeypatch.setenv('CHARTER_MEETINGS_DIR', str(tmp_path))
     assert Settings.from_env().meetings_dir == tmp_path.resolve()
     assert os.path.isabs(str(Settings.from_env().meetings_dir))
+
+
+def bump(path):
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+
+
+@pytest.fixture
+def store(tmp_path):
+    return meetings.MeetingStore(tmp_path / 'data')
+
+
+@pytest.fixture
+def inbox_dir(tmp_path):
+    folder = tmp_path / 'onedrive'
+    folder.mkdir()
+    return folder
+
+
+def test_import_adds_new_meetings(store, inbox_dir):
+    (store.folder.parent).mkdir()
+    write(inbox_dir)
+    assert store.import_folder(inbox_dir) == 1
+    stored = store.all()[meetings.meeting_key('AAMk-1')]
+    assert stored['title'] == 'Acme: design review' and stored['project'] == '' and not stored['dismissed']
+
+
+def test_import_twice_adds_nothing_and_keeps_links(store, inbox_dir):
+    store.folder.parent.mkdir()
+    path = write(inbox_dir)
+    store.import_folder(inbox_dir)
+    key = meetings.meeting_key('AAMk-1')
+    with store._doc().edit() as doc:
+        doc['meetings'][key].update(project='acme', task='task-1')
+    write(inbox_dir, items=[meeting(title='Renamed')])
+    bump(path)
+    assert store.import_folder(inbox_dir) == 0
+    kept = store.all()[key]
+    assert (kept['project'], kept['task'], kept['title']) == ('acme', 'task-1', 'Acme: design review')
+
+
+def test_same_meeting_in_two_files_is_stored_once(store, inbox_dir):
+    store.folder.parent.mkdir()
+    write(inbox_dir, 'meetings-2026-12-14.json')
+    write(inbox_dir, 'meetings-2026-12-15.json')
+    assert store.import_folder(inbox_dir) == 1 and len(store.all()) == 1
+
+
+def test_missing_folder_imports_nothing(store, tmp_path):
+    store.folder.parent.mkdir()
+    assert store.import_folder(tmp_path / 'not-there') == 0
+
+
+def test_bad_file_is_skipped_and_good_file_still_imports(store, inbox_dir):
+    store.folder.parent.mkdir()
+    (inbox_dir / 'meetings-2026-12-13.json').write_text('{oops')
+    write(inbox_dir)
+    assert store.import_folder(inbox_dir) == 1
+
+
+def test_changed_bad_file_is_retried(store, inbox_dir):
+    store.folder.parent.mkdir()
+    path = inbox_dir / 'meetings-2026-12-14.json'
+    path.write_text('{oops')
+    assert store.import_folder(inbox_dir) == 0
+    assert store.import_folder(inbox_dir) == 0          # unchanged: not read again
+    write(inbox_dir)
+    bump(path)
+    assert store.import_folder(inbox_dir) == 1

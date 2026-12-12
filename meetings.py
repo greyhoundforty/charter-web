@@ -9,6 +9,8 @@ import json
 import logging
 from datetime import datetime
 
+from storage import JsonDoc
+
 default_log = logging.getLogger('charter.meetings')
 
 VERSION = 1
@@ -60,3 +62,49 @@ def parse_file(path, log=default_log):
     if not isinstance(doc.get('meetings'), list):
         raise ValueError('"meetings" must be a list')
     return [m for m in (_meeting(raw, log) for raw in doc['meetings']) if m]
+
+
+class MeetingStore:
+    """Imported meetings and the user's choices, in ``<data>/.meetings/``. The hidden folder is never a project."""
+
+    def __init__(self, data_dir):
+        self.folder = data_dir / '.meetings'
+
+    def _doc(self):
+        self.folder.mkdir(exist_ok=True)
+        return JsonDoc(self.folder / 'meetings.json', default=dict(files={}, meetings={}))
+
+    def all(self):
+        return dict(self._doc().read()['meetings'])
+
+    def import_folder(self, folder, log=default_log):
+        """Add the meetings of every daily file not yet read at its current modification time.
+
+        A meeting already stored is never changed, so a re-run flow cannot undo a choice. A file that cannot be
+        read is logged and tried again only after it changes. Returns how many meetings were added.
+        """
+        try:
+            files = sorted(f for f in folder.glob('meetings-*.json') if f.is_file() and not f.is_symlink())
+        except OSError:
+            return 0
+        added = 0
+        with self._doc().edit() as doc:
+            for file in files:
+                try:
+                    stamp = file.stat().st_mtime_ns
+                except OSError:
+                    continue
+                if doc['files'].get(file.name) == stamp:
+                    continue
+                doc['files'][file.name] = stamp
+                try:
+                    found = parse_file(file, log)
+                except (ValueError, OSError) as exc:
+                    log.warning('Skipping meetings file %s: %s', file.name, exc)
+                    continue
+                for item in found:
+                    key = meeting_key(item['id'])
+                    if key not in doc['meetings']:
+                        doc['meetings'][key] = dict(item, project='', dismissed=False, task='', note='')
+                        added += 1
+        return added
