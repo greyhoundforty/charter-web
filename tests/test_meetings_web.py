@@ -74,7 +74,8 @@ def test_dismiss_hides_meeting(make):
     app = make(item())
     client = app.test_client()
     client.post(f'/meetings/{key_of(app)}/dismiss')
-    assert 'design review' not in client.get('/meetings').get_data(as_text=True)
+    page = client.get('/meetings').get_data(as_text=True)
+    assert 'Assign' not in page and 'Restore' in page
 
 
 def test_inbox_escapes_script_in_title(make):
@@ -198,3 +199,59 @@ def test_tab_works_with_feature_off(tmp_path):
     client = create_app(Settings(tmp_path), FakeTracker()).test_client()
     pid = new_project(client)
     assert client.get(f'/p/{pid}?tab=engagements').status_code == 200
+
+
+def test_double_press_makes_one_task_and_one_note(make):
+    import threading
+    import time
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    tracker = app.extensions['charter'].tracker
+    original = tracker.create
+
+    def slow(*args, **kwargs):
+        time.sleep(0.3)
+        return original(*args, **kwargs)
+
+    tracker.create = slow
+    results = []
+    threads = [threading.Thread(target=lambda url=url: results.append(
+        app.test_client().post(url).status_code)) for url in [f'/p/{pid}/meetings/{key}/task'] * 2
+        + [f'/p/{pid}/meetings/{key}/note'] * 2]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(tracker.issues) == 1
+    assert len(app.extensions['charter'].notes.list(app.config['CHARTER'].data_dir / pid)) == 1
+
+
+def test_long_title_still_gets_a_note(make):
+    app = make(item(title='T' * 500))
+    client = app.test_client()
+    pid, key = place(app, client)
+    assert client.post(f'/p/{pid}/meetings/{key}/note').status_code == 302
+
+
+def test_unassign_from_calendar_returns_meeting_to_inbox(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    assert 'Unassign' in tab(client, pid)
+    assert client.post(f'/p/{pid}/meetings/{key}/unassign').status_code == 302
+    assert 'design review' in client.get('/meetings').get_data(as_text=True)
+    assert client.post(f'/p/{pid}/meetings/{key}/unassign').status_code == 404
+
+
+def test_dismissed_meetings_can_be_restored(make):
+    app = make(item())
+    client = app.test_client()
+    key = key_of(app)
+    client.post(f'/meetings/{key}/dismiss')
+    page = client.get('/meetings').get_data(as_text=True)
+    assert 'Restore' in page
+    client.post(f'/meetings/{key}/restore')
+    assert 'Confirm' in client.get('/meetings').get_data(as_text=True) or 'Choose a project' in client.get(
+        '/meetings').get_data(as_text=True)
+    assert 'Restore' not in client.get('/meetings').get_data(as_text=True)

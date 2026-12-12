@@ -8,7 +8,7 @@ Some company tenants restrict Power Automate flows or the Outlook connector. Che
 
 Make a **Scheduled cloud flow** that runs every day at about 06:00, then add three steps.
 
-1. **Get calendar view of events (V3)** (Office 365 Outlook). Start time: `startOfDay(utcNow())`. End time: `addDays(startOfDay(utcNow()), 1)`. Set your own time zone if the connector offers it.
+1. **Get calendar view of events (V3)** (Office 365 Outlook). The connector works in UTC, so build your local day as a UTC window. Start time: `convertToUtc(startOfDay(convertFromUtc(utcNow(), 'Eastern Standard Time')), 'Eastern Standard Time')`. End time: `addDays(<the start time expression>, 1)`. In both, use your own **Windows** time zone name (such as `Eastern Standard Time` or `GMT Standard Time`), not the `America/New_York` form.
 2. **Select**. From: the `value` of step 1. Map these keys (the left side is the key Charter reads):
 
    | Key | Value (dynamic content) |
@@ -16,11 +16,11 @@ Make a **Scheduled cloud flow** that runs every day at about 06:00, then add thr
    | `id` | ID |
    | `series` | Series master ID (leave empty for one-off meetings) |
    | `title` | Subject |
-   | `start` | Start time, formatted `yyyy-MM-ddTHH:mm:ss` |
-   | `end` | End time, same format |
+   | `start` | `convertFromUtc(item()?['start'], 'Eastern Standard Time', 'yyyy-MM-ddTHH:mm:ss')` |
+   | `end` | The same expression with `item()?['end']` |
    | `location` | Location |
    | `organizer` | Organizer |
-   | `attendees` | A list of attendee addresses |
+   | `attendees` | `item()?['requiredAttendees']` (a `;`-separated string; Charter splits it) |
    | `body` | Body preview |
 
 3. **Create file** (OneDrive for Business). Folder: the one Charter will read. File name: `meetings-@{formatDateTime(utcNow(),'yyyy-MM-dd')}.json`. File content:
@@ -34,7 +34,7 @@ Make a **Scheduled cloud flow** that runs every day at about 06:00, then add thr
    }
    ```
 
-Use your own time zone name, and make the times in step 2 local to it.
+In the file, `timezone` is your IANA name (`America/New_York`). Times that carry a UTC marker (`Z` or an offset) are converted into that zone when Charter reads them, so a flow that cannot convert the times can pass them through unchanged, as long as `timezone` is right.
 
 ## 2. File format
 
@@ -65,13 +65,13 @@ One file per day, named `meetings-YYYY-MM-DD.json`:
 
 ## 3. Point Charter at the folder
 
-Set `CHARTER_MEETINGS_DIR` to the synced OneDrive folder before starting Charter. Without it the feature is off and nothing about meetings appears. See the README for the Docker setup.
+Set `CHARTER_MEETINGS_DIR` to the synced OneDrive folder before starting Charter. In Finder, mark that folder **Always Keep on This Device**, so OneDrive never leaves a file as an online-only placeholder that Charter cannot read. Without it the feature is off and nothing about meetings appears. See the README for the Docker setup.
 
-Charter imports at startup and every five minutes. A meeting already imported is never changed, so re-running the flow is harmless, and meetings stay in Charter after OneDrive removes the files. They are stored in `data/.meetings/`.
+Charter imports at startup and every five minutes. A meeting already imported keeps its project, task and note, and takes a new time or title if a later file moves it, so re-running the flow is harmless. Meetings stay in Charter after OneDrive removes the files. They are stored in `data/.meetings/`.
 
 ## 4. Using it
 
-Open **Meetings** in the sidebar. Each new meeting shows a suggested project when its recurring series was confirmed before, when a confirmed keyword is in its title, or when a project's name is in its title. Confirm the suggestion or pick a project, and add a title keyword if you want future meetings with it matched. Assigned meetings appear on the project's Engagements calendar. Select a day, then use **Make task** (a task due that day) or **Add note** (a note with the time, attendees and agenda). If you delete a project, its meetings return to the Inbox.
+Open **Meetings** in the sidebar. Each new meeting shows a suggested project when its recurring series was confirmed before, when a confirmed keyword is in its title, or when a project's name is in its title. Confirm the suggestion or pick a project, and add a title keyword if you want future meetings with it matched. Assigned meetings appear on the project's Engagements calendar. Select a day, then use **Make task** (a task due that day), **Add note** (a note with the time, attendees and agenda; the agenda sits in a code block, so nothing in an invite is rendered) or **Unassign** (back to the Inbox). **Dismiss** in the Inbox hides a meeting, and the Dismissed list has a **Restore** button. If you delete a project, its meetings return to the Inbox.
 
 ## Docker
 

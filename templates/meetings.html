@@ -16,4 +16,8 @@
   </form>
   <form method="post" action="{{url_for('meetings.dismiss',key=m.key)}}" class="inline"><button>Dismiss</button></form>
 </section>{% else %}<section class="empty"><h3>Nothing to place</h3><p>New meetings appear here after the next import.</p></section>{% endfor %}
+{% if dismissed %}<details class="panel"><summary>Dismissed <b class="count">{{dismissed|length}}</b></summary>
+  {% for m in dismissed %}<div class="entry spread"><div><small>{{m.start[:10]}} {{m.start[11:16]}}</small><h4>{{m.title or 'Untitled meeting'}}</h4></div>
+    <form method="post" action="{{url_for('meetings.restore',key=m.key)}}"><button>Restore</button></form></div>{% endfor %}
+</details>{% endif %}
 {% endblock %}

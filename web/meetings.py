@@ -4,6 +4,7 @@ from flask import Blueprint, current_app, redirect, render_template, request, ur
 from engagements import parse_day
 from errors import NotFound, ValidationError
 from meetings import note_for
+from storage import lock
 from web.common import (
     field,
     issue_syncer,
@@ -33,7 +34,8 @@ def project_names():
 @bp.get('/meetings')
 def inbox():
     names = project_names()
-    return render_template('meetings.html', waiting=meeting_store().inbox(names), names=names,
+    store = meeting_store()
+    return render_template('meetings.html', waiting=store.inbox(names), dismissed=store.dismissed(), names=names,
                            folder_ok=current_app.config['CHARTER'].meetings_dir.is_dir())
 
 
@@ -45,6 +47,12 @@ def assign(key):
     if len(keyword) > 60:
         raise ValidationError('Keep the keyword under 60 characters.')
     meeting_store().assign(key, pid, keyword)
+    return redirect(url_for('meetings.inbox'))
+
+
+@bp.post('/meetings/<hex32:key>/restore')
+def restore(key):
+    meeting_store().restore(key)
     return redirect(url_for('meetings.inbox'))
 
 
@@ -63,26 +71,46 @@ def own_meeting(pid, key):
     return path, found
 
 
+def acting(pid, key):
+    """Serialise the actions on meetings, so a double press cannot make two tasks or two notes.
+
+    Waiting for the lock and then reading the meeting again is what makes the second press see the first.
+    """
+    store = meeting_store()
+    store.folder.mkdir(exist_ok=True)
+    return lock(store.folder, '.actions.lock')
+
+
 @bp.post('/p/<slug:pid>/meetings/<hex32:key>/task')
 def make_task(pid, key):
-    path, found = own_meeting(pid, key)
-    if not found['task']:
-        made = {}
+    with acting(pid, key):
+        path, found = own_meeting(pid, key)
+        if not found['task']:
+            made = {}
 
-        def create():
-            made['issue'] = issue_tracker().create(path, found['title'] or 'Meeting', '2', found['day'])
-            return made['issue']
+            def create():
+                made['issue'] = issue_tracker().create(path, found['title'] or 'Meeting', '2', found['day'])
+                return made['issue']
 
-        issue_syncer().change(path, create)
-        issue = made['issue']
-        meeting_store().link(key, task=(issue.get('id') if isinstance(issue, dict) else '') or True)
+            issue_syncer().change(path, create)
+            issue = made['issue']
+            meeting_store().link(key, task=(issue.get('id') if isinstance(issue, dict) else '') or True)
     return back_to_calendar(pid, parse_day(found['day']))
 
 
 @bp.post('/p/<slug:pid>/meetings/<hex32:key>/note')
 def make_note(pid, key):
-    path, found = own_meeting(pid, key)
-    if not found['note']:
-        title, body = note_for(found)
-        meeting_store().link(key, note=note_repo().create(path, title, body))
+    with acting(pid, key):
+        path, found = own_meeting(pid, key)
+        if not found['note']:
+            title, body = note_for(found)
+            meeting_store().link(key, note=note_repo().create(path, title, body))
+    return back_to_calendar(pid, parse_day(found['day']))
+
+
+@bp.post('/p/<slug:pid>/meetings/<hex32:key>/unassign')
+def unassign(pid, key):
+    with acting(pid, key):
+        _, found = own_meeting(pid, key)
+        meeting_store().unassign(key)
     return back_to_calendar(pid, parse_day(found['day']))

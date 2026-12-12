@@ -57,6 +57,7 @@
         {% if mt.attendees %}<small>{{mt.attendees[:5]|join(', ')}}{% if mt.attendees|length>5 %} and {{mt.attendees|length-5}} more{% endif %}</small>{% endif %}</div>
       <div class="inline">
         {% if mt.task %}<small>Task created</small>{% else %}<form method="post" action="{{url_for('meetings.make_task',pid=p.id,key=mt.key)}}"><button>Make task</button></form>{% endif %}
+        <form method="post" action="{{url_for('meetings.unassign',pid=p.id,key=mt.key)}}"><button>Unassign</button></form>
         {% if mt.note %}<small>Note added</small>{% else %}<form method="post" action="{{url_for('meetings.make_note',pid=p.id,key=mt.key)}}"><button>Add note</button></form>{% endif %}
       </div>
     </div>{% endfor %}

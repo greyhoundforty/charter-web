@@ -7,8 +7,10 @@
 import hashlib
 import json
 import logging
+import re
 from datetime import date, datetime
 from threading import Event, Lock, Thread
+from zoneinfo import ZoneInfo
 
 from errors import NotFound
 from storage import JsonDoc
@@ -20,6 +22,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ATTENDEES = 50
 LIMITS = dict(title=200, body=5000)
 DEFAULT_LIMIT = 300
+SCHEDULE_FIELDS = ('series', 'title', 'start', 'end', 'day', 'location', 'organizer', 'attendees', 'body')
 
 
 def meeting_key(outlook_id):
@@ -28,27 +31,45 @@ def meeting_key(outlook_id):
 
 
 def _text(value, limit):
-    return value.strip()[:limit] if isinstance(value, str) else ''
+    if not isinstance(value, str):
+        return ''
+    return value.encode('utf-8', 'replace').decode('utf-8').strip()[:limit]   # a lone surrogate cannot be stored
 
 
-def _meeting(raw, log):
+def _when(value, zone):
+    """A local wall-clock datetime from ``value``, or None. A time with a UTC offset is moved into ``zone``."""
+    try:
+        when = datetime.fromisoformat(_text(value, 40))
+    except ValueError:
+        return None
+    if when.tzinfo is not None:
+        when = (when.astimezone(zone) if zone else when).replace(tzinfo=None)
+    return when
+
+
+def _attendees(value):
+    if isinstance(value, str):
+        value = value.split(';')                       # the Outlook connector gives one ';'-separated string
+    if not isinstance(value, list):
+        return []
+    return [a for a in (_text(a, DEFAULT_LIMIT) for a in value[:MAX_ATTENDEES]) if a]
+
+
+def _meeting(raw, log, zone=None):
     """One cleaned meeting, or None when it has no usable id or start."""
     if not isinstance(raw, dict):
         log.warning('Skipping a meeting that is not an object')
         return None
     ident = _text(raw.get('id'), 1000)
-    try:
-        start = datetime.fromisoformat(_text(raw.get('start'), 40))
-    except ValueError:
-        start = None
+    start = _when(raw.get('start'), zone)
     if not ident or start is None:
         log.warning('Skipping a meeting with no id or a bad start time')
         return None
-    attendees = raw.get('attendees')
-    attendees = [_text(a, DEFAULT_LIMIT) for a in attendees[:MAX_ATTENDEES]] if isinstance(attendees, list) else []
+    end = _when(raw.get('end'), zone)
     clean = {key: _text(raw.get(key), LIMITS.get(key, DEFAULT_LIMIT))
-             for key in ('series', 'title', 'start', 'end', 'location', 'organizer', 'body')}
-    return dict(clean, id=ident, attendees=[a for a in attendees if a], day=start.date().isoformat())
+             for key in ('series', 'title', 'location', 'organizer', 'body')}
+    return dict(clean, id=ident, attendees=_attendees(raw.get('attendees')), start=start.isoformat(),
+                end=end.isoformat() if end else '', day=start.date().isoformat())
 
 
 def parse_file(path, log=default_log):
@@ -57,13 +78,17 @@ def parse_file(path, log=default_log):
         raise ValueError('file is too large')
     try:
         doc = json.loads(path.read_text(encoding='utf-8-sig'))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise ValueError(f'not valid JSON: {exc}') from exc
     if not isinstance(doc, dict) or doc.get('version') != VERSION:
         raise ValueError(f'unsupported file version (expected {VERSION})')
     if not isinstance(doc.get('meetings'), list):
         raise ValueError('"meetings" must be a list')
-    return [m for m in (_meeting(raw, log) for raw in doc['meetings']) if m]
+    try:
+        zone = ZoneInfo(doc.get('timezone'))
+    except (ValueError, TypeError, KeyError, OSError):    # ZoneInfoNotFoundError is a KeyError
+        zone = None
+    return [m for m in (_meeting(raw, log, zone) for raw in doc['meetings']) if m]
 
 
 def suggest(meeting, projects, rules):
@@ -109,8 +134,9 @@ class MeetingStore:
     def import_folder(self, folder, log=default_log):
         """Add the meetings of every daily file not yet read at its current modification time.
 
-        A meeting already stored is never changed, so a re-run flow cannot undo a choice. A file that cannot be
-        read is logged and tried again only after it changes. Returns how many meetings were added.
+        A meeting already stored has its schedule refreshed (a moved meeting moves), but never its project,
+        dismissal, task or note. A file with bad content is logged and read again only after it changes; one that
+        cannot be read at all is retried on the next run. Returns how many meetings were added.
         """
         try:
             files = sorted(f for f in folder.glob('meetings-*.json') if f.is_file() and not f.is_symlink())
@@ -125,17 +151,23 @@ class MeetingStore:
                     continue
                 if doc['files'].get(file.name) == stamp:
                     continue
-                doc['files'][file.name] = stamp
                 try:
-                    found = parse_file(file, log)
-                except (ValueError, OSError) as exc:
-                    log.warning('Skipping meetings file %s: %s', file.name, exc)
+                    found = [(meeting_key(item['id']), item) for item in parse_file(file, log)]
+                except OSError as exc:       # for example a OneDrive file that has not downloaded yet: try again
+                    log.warning('Could not read meetings file %s: %s', file.name, exc)
                     continue
-                for item in found:
-                    key = meeting_key(item['id'])
-                    if key not in doc['meetings']:
+                except Exception as exc:     # a bad file must never stop the others; retried only once it changes
+                    log.warning('Skipping meetings file %s: %s', file.name, exc)
+                    doc['files'][file.name] = stamp
+                    continue
+                doc['files'][file.name] = stamp
+                for key, item in found:
+                    stored = doc['meetings'].get(key)
+                    if stored is None:
                         doc['meetings'][key] = dict(item, project='', dismissed=False, task='', note='')
                         added += 1
+                    else:
+                        stored.update({f: item[f] for f in SCHEDULE_FIELDS})     # the user's choices are kept
         return added
 
     def _rules(self):
@@ -150,14 +182,32 @@ class MeetingStore:
             return dict(doc['meetings'][key])
 
     def assign(self, key, project_id, keyword=''):
-        """Put a meeting on a project and remember its series, and optionally a title keyword, for next time."""
-        found = self._change(key, project=project_id, dismissed=False)
+        """Put a meeting on a project and remember its series, and optionally a title keyword, for next time.
+
+        Moving a meeting to a different project forgets the task and note made for the old one. The two documents
+        share one lock file, so they are edited one after the other, never nested.
+        """
+        with self._doc().edit() as doc:
+            if key not in doc['meetings']:
+                raise NotFound()
+            found = doc['meetings'][key]
+            if found['project'] != project_id:
+                found.update(task='', note='')
+            found.update(project=project_id, dismissed=False)
+            series = found.get('series')
         word = keyword.strip().casefold()[:60]
         with self._rules().edit() as rules:
-            if found.get('series'):
-                rules['series'][found['series']] = project_id
+            if series:
+                rules['series'][series] = project_id
             if word and word not in rules['keywords'].setdefault(project_id, []):
                 rules['keywords'][project_id].append(word)
+
+    def unassign(self, key):
+        """Take a meeting off its project and back to the Inbox, forgetting its task and note links."""
+        self._change(key, project='', dismissed=False, task='', note='')
+
+    def restore(self, key):
+        self._change(key, dismissed=False)
 
     def dismiss(self, key):
         self._change(key, dismissed=True)
@@ -173,6 +223,10 @@ class MeetingStore:
         waiting = [dict(m, key=k, suggestion=suggest(m, projects, rules)) for k, m in self.all().items()
                    if not m['dismissed'] and m['project'] not in projects]
         return sorted(waiting, key=lambda m: m['start'])
+
+    def dismissed(self):
+        return sorted((dict(m, key=k) for k, m in self.all().items() if m['dismissed'] and not m['project']),
+                      key=lambda m: m['start'])
 
     def for_project(self, project_id):
         return [dict(m, key=k) for k, m in self.all().items() if m['project'] == project_id]
@@ -218,15 +272,31 @@ class MeetingImporter:
             self.import_once()
 
 
+MARKDOWN_SPECIAL = re.compile(r'([\\`*_\[\]<>!()#|~])')
+NOTE_TITLE_ROOM = 200 - len(' (2026-12-14)')
+
+
+def _plain(text):
+    """Text for a Markdown line with every Markdown character escaped, so a sender cannot add links or images."""
+    return MARKDOWN_SPECIAL.sub(r'\\\1', text)
+
+
 def note_for(meeting):
-    """The title and Markdown body of a note written from a meeting."""
+    """The title and Markdown body of a note written from a meeting.
+
+    The agenda comes from whoever sent the invite, so it goes in a code fence (longer than any run of backticks
+    in it) and is never rendered as Markdown. That keeps remote images from loading when the note is opened.
+    """
     when = meeting['start'][11:16] + ('–' + meeting['end'][11:16] if meeting['end'] else '')
     lines = [f"**When:** {meeting['day']} {when}".rstrip()]
     if meeting['location']:
-        lines.append(f"**Where:** {meeting['location']}")
+        lines.append(f"**Where:** {_plain(meeting['location'])}")
     if meeting['attendees']:
-        lines.append('**Attendees:** ' + ', '.join(meeting['attendees']))
+        lines.append('**Attendees:** ' + ', '.join(_plain(a) for a in meeting['attendees']))
     if meeting['body']:
-        lines += ['', '## Agenda', '', meeting['body']]
+        longest = max((len(run) for run in re.findall('`+', meeting['body'])), default=0)
+        fence = '`' * max(3, longest + 1)
+        lines += ['', '## Agenda', '', fence, meeting['body'], fence]
     lines += ['', '## Notes', '']
-    return f"{meeting['title'] or 'Meeting'} ({meeting['day']})", '\n'.join(lines)
+    title = (meeting['title'] or 'Meeting')[:NOTE_TITLE_ROOM]
+    return f"{title} ({meeting['day']})", '\n'.join(lines)

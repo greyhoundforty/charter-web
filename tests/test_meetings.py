@@ -119,7 +119,7 @@ def test_import_twice_adds_nothing_and_keeps_links(store, inbox_dir):
     bump(path)
     assert store.import_folder(inbox_dir) == 0
     kept = store.all()[key]
-    assert (kept['project'], kept['task'], kept['title']) == ('acme', 'task-1', 'Acme: design review')
+    assert (kept['project'], kept['task']) == ('acme', 'task-1')
 
 
 def test_same_meeting_in_two_files_is_stored_once(store, inbox_dir):
@@ -230,3 +230,102 @@ def test_link_records_task_and_note(store, inbox_dir):
     store.link(key, note='n1')
     got = store.all()[key]
     assert (got['task'], got['note']) == ('task-1', 'n1')
+
+
+# --- fixes from the whole-branch review ---
+
+def test_one_hostile_file_does_not_stop_other_files(store, inbox_dir):
+    store.folder.parent.mkdir()
+    (inbox_dir / 'meetings-2026-12-13.json').write_text('[' * 200000 + ']' * 200000)
+    write(inbox_dir, 'meetings-2026-12-14.json', items=[meeting(id='x\ud800y', title='t\ud800'), meeting(id='ok')])
+    assert store.import_folder(inbox_dir) == 2
+    assert store.import_folder(inbox_dir) == 0
+    for stored in store.all().values():
+        stored['title'].encode('utf-8')                      # a lone surrogate must not survive
+
+
+def test_unreadable_file_is_retried_even_if_unchanged(store, inbox_dir, monkeypatch):
+    store.folder.parent.mkdir()
+    write(inbox_dir)
+    real = meetings.parse_file
+    calls = []
+
+    def flaky(path, log=None):
+        calls.append(path)
+        if len(calls) == 1:
+            raise OSError('cloud-only placeholder')
+        return real(path)
+
+    monkeypatch.setattr(meetings, 'parse_file', flaky)
+    assert store.import_folder(inbox_dir) == 0
+    assert store.import_folder(inbox_dir) == 1
+
+
+def test_utc_times_convert_to_the_files_time_zone(tmp_path):
+    items = [meeting(id='late', start='2026-12-15T00:30:00.0000000Z', end='2026-12-15T01:30:00Z'),
+             meeting(id='local', start='2026-12-14T09:00:00')]
+    path = write(tmp_path, items=items)
+    got = {m['id']: m for m in meetings.parse_file(path)}
+    assert (got['late']['start'], got['late']['end'], got['late']['day']) == (
+        '2026-12-14T19:30:00', '2026-12-14T20:30:00', '2026-12-14')
+    assert got['local']['start'] == '2026-12-14T09:00:00'
+
+
+def test_utc_time_with_unknown_zone_is_kept_as_written(tmp_path):
+    path = write(tmp_path, items=[meeting(start='2026-12-15T00:30:00Z')], timezone='Not/AZone')
+    assert meetings.parse_file(path)[0]['day'] == '2026-12-15'
+
+
+def test_moved_meeting_updates_schedule_but_keeps_choices(store, inbox_dir):
+    store.folder.parent.mkdir()
+    path = write(inbox_dir)
+    store.import_folder(inbox_dir)
+    key = meetings.meeting_key('AAMk-1')
+    store.assign(key, 'acme')
+    store.link(key, task='task-1')
+    write(inbox_dir, items=[meeting(start='2026-12-15T10:00:00', end='2026-12-15T11:00:00', title='Moved')])
+    bump(path)
+    assert store.import_folder(inbox_dir) == 0
+    got = store.all()[key]
+    assert (got['day'], got['title'], got['project'], got['task']) == ('2026-12-15', 'Moved', 'acme', 'task-1')
+
+
+def test_attendees_string_is_split_on_semicolons(tmp_path):
+    path = write(tmp_path, items=[meeting(attendees='a@x.com; b@y.com;')])
+    assert meetings.parse_file(path)[0]['attendees'] == ['a@x.com', 'b@y.com']
+
+
+def test_note_title_fits_the_note_limit_and_agenda_cannot_load_images():
+    long = dict(meeting(title='T' * 200, body='![x](https://t.example/p.png) ```` end'), day='2026-12-14', end='',
+                location='', attendees=['![e](https://t.example/e.png) <x@y.com>'])
+    title, body = meetings.note_for(long)
+    assert len(title) <= 200
+    assert '![e]' not in body and '\\!\\[e\\]' in body                  # one-line fields are escaped
+    fence = max(__import__('re').findall(r'`+', body), key=len)
+    assert len(fence) >= 5 and body.count(fence) == 2                   # the agenda sits in a longer fence
+
+
+def test_unassign_and_restore(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.assign(key, 'acme')
+    store.link(key, task='task-1', note='n1')
+    store.unassign(key)
+    got = store.all()[key]
+    assert (got['project'], got['task'], got['note']) == ('', '', '')
+    assert [m['key'] for m in store.inbox(PROJECTS)] == [key]
+    store.dismiss(key)
+    assert store.inbox(PROJECTS) == [] and [m['key'] for m in store.dismissed()] == [key]
+    store.restore(key)
+    assert [m['key'] for m in store.inbox(PROJECTS)] == [key]
+
+
+def test_reassigning_to_another_project_clears_old_links(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.assign(key, 'acme')
+    store.link(key, task='task-1')
+    store.assign(key, 'beta')
+    assert store.all()[key]['task'] == ''
+    store.assign(key, 'beta')
+    store.link(key, task='task-2')
+    store.assign(key, 'beta')                       # same project: links stay
+    assert store.all()[key]['task'] == 'task-2'
