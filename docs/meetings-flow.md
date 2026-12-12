@@ -8,7 +8,9 @@ Some company tenants restrict Power Automate flows or the Outlook connector. Che
 
 Make a **Scheduled cloud flow** that runs every day at about 06:00, then add three steps.
 
-1. **Get calendar view of events (V3)** (Office 365 Outlook). The connector works in UTC, so build your local day as a UTC window. Start time: `convertToUtc(startOfDay(convertFromUtc(utcNow(), 'Eastern Standard Time')), 'Eastern Standard Time')`. End time: `addDays(<the start time expression>, 1)`. In both, use your own **Windows** time zone name (such as `Eastern Standard Time` or `GMT Standard Time`), not the `America/New_York` form.
+1. **Get calendar view of events (V3)** (Office 365 Outlook). The connector works in UTC, so build your local day as a UTC window. Enter each of these on the **Expression** tab (the `fx` button) of the field, not as plain text: pasted straight into the field they are stored as text and the connector rejects them with `Invalid value ... for parameter 'Start Time'`. Use your own **Windows** time zone name (such as `Eastern Standard Time` or `GMT Standard Time`), not the `America/New_York` form.
+   - Start time: `convertToUtc(convertFromUtc(utcNow(), 'Eastern Standard Time', 'yyyy-MM-dd'), 'Eastern Standard Time')`
+   - End time: `convertToUtc(convertFromUtc(addDays(utcNow(), 1), 'Eastern Standard Time', 'yyyy-MM-dd'), 'Eastern Standard Time')`
 2. **Select**. From: the `value` of step 1. Map these keys (the left side is the key Charter reads):
 
    | Key | Value (dynamic content) |
