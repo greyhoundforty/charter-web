@@ -11,12 +11,14 @@ from werkzeug.utils import secure_filename
 
 from engagements import calendar_context
 from errors import Conflict, NotFound
+from meetings import by_day
 from storage import JsonDoc, now, read_json
 from web.common import (
     field,
     http_url,
     issue_snapshots,
     issue_tracker,
+    meeting_store,
     note_repo,
     project_dir,
     project_paths,
@@ -109,6 +111,8 @@ def show(pid):
     elif tab == 'engagements':
         snapshot = issue_snapshots().read(path)
         cal = calendar_context(snapshot['items'], request.args.get('month'), request.args.get('day'))
+        store = meeting_store()
+        cal['meeting_days'] = by_day(store.for_project(pid)) if store else {}
     else:
         raise NotFound()
     return render_template('project.html', p=summary(path), tab=tab, items=data, snapshot=snapshot,

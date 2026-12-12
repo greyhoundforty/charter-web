@@ -216,3 +216,17 @@ class MeetingImporter:
     def _loop(self):
         while not self._stop.wait(self.interval):
             self.import_once()
+
+
+def note_for(meeting):
+    """The title and Markdown body of a note written from a meeting."""
+    when = meeting['start'][11:16] + ('–' + meeting['end'][11:16] if meeting['end'] else '')
+    lines = [f"**When:** {meeting['day']} {when}".rstrip()]
+    if meeting['location']:
+        lines.append(f"**Where:** {meeting['location']}")
+    if meeting['attendees']:
+        lines.append('**Attendees:** ' + ', '.join(meeting['attendees']))
+    if meeting['body']:
+        lines += ['', '## Agenda', '', meeting['body']]
+    lines += ['', '## Notes', '']
+    return f"{meeting['title'] or 'Meeting'} ({meeting['day']})", '\n'.join(lines)

@@ -65,3 +65,4 @@ article.card{position:relative;padding:0;border:2px solid var(--accent,var(--lin
 @media (prefers-reduced-motion:reduce){.card summary::after{transition:none}}
 .unreadable{padding:10px 14px;background:#fff1f1;border-left:3px solid #da1e28}
 .meeting{margin:0 0 14px}.meeting .inline{margin-top:12px}.meeting h3{margin:4px 0}.meeting form+form{margin-top:8px}.alert{color:#da1e28}
+.chip.meeting{border-color:#8a3ffc;background:#f6f2ff}.meeting-entry .inline{gap:10px}

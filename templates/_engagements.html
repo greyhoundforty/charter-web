@@ -31,9 +31,11 @@
     <caption class="sr-only">Tasks in {{cal.first.strftime('%B %Y')}}</caption>
     <thead><tr>{% for w in cal.weekdays %}<th scope="col">{{w}}</th>{% endfor %}</tr></thead>
     <tbody>{% for week in cal.weeks %}<tr>{% for c in week %}
+      {% set meet = cal.meeting_days.get(c.day, []) %}
       <td class="{{'out ' if not c.in_month}}{{'today ' if c.today}}{{'selected' if c.selected}}">
-        <a class="daynum" {% if c.today %}aria-current="date" {% endif %}href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" aria-label="{{c.day.strftime('%A, %B %d')}}{{', ' ~ c.tasks|length ~ (' task' if c.tasks|length==1 else ' tasks') if c.tasks}}{{', selected' if c.selected}}">{{c.day.day}}</a>
+        <a class="daynum" {% if c.today %}aria-current="date" {% endif %}href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" aria-label="{{c.day.strftime('%A, %B %d')}}{{', ' ~ c.tasks|length ~ (' task' if c.tasks|length==1 else ' tasks') if c.tasks}}{{', ' ~ meet|length ~ (' meeting' if meet|length==1 else ' meetings') if meet}}{{', selected' if c.selected}}">{{c.day.day}}</a>
         {% for i in c.tasks[:3] %}<a class="chip {{i.kind}}{{' overdue' if i.overdue}}" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" title="{{i.title}}">{{i.title|truncate(26)}}</a>{% endfor %}
+        {% for mt in meet[:2] %}<a class="chip meeting" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}" title="{{mt.title}}">{{mt.start[11:16]}} {{mt.title|truncate(20)}}</a>{% endfor %}
         {% if c.tasks|length>3 %}<a class="more" aria-hidden="true" tabindex="-1" href="{{url_for('projects.show',pid=p.id,tab='engagements',month=ym,day=c.day.isoformat())}}">+{{c.tasks|length-3}} more</a>{% endif %}
       </td>{% endfor %}</tr>{% endfor %}</tbody>
   </table>
@@ -41,6 +43,7 @@
   {% if cal.selected %}
   <section class="day-panel" aria-labelledby="day-heading">
     <h3 id="day-heading">{{cal.selected.strftime('%A, %B %d, %Y')}}</h3>
+    {% set day_meetings = cal.meeting_days.get(cal.selected, []) %}
     {% for i in cal.day_items %}<div class="entry spread">
       <div><small>{{i.id}} · {{'Completed' if i.kind=='done' else i.status|replace('_',' ')}}{% if i.overdue %} · overdue{% endif %}</small><h4>{{i.title}}</h4></div>
       {% if i.kind=='planned' %}<form method="post" action="{{url_for('issues.schedule',pid=p.id)}}" class="inline">
@@ -48,7 +51,16 @@
         <input type="date" min="{{cal.min_day}}" max="{{cal.max_day}}" name="due" value="{{i.day.isoformat()}}" aria-label="Due date for {{i.title}}" required>
         <button>Move</button><button name="action" value="clear" formnovalidate>Remove from calendar</button>
       </form>{% endif %}
-    </div>{% else %}<p>Nothing on this day yet.</p>{% endfor %}
+    </div>{% endfor %}
+    {% for mt in day_meetings %}<div class="entry spread meeting-entry">
+      <div><small>Meeting · {{mt.start[11:16]}}{% if mt.end %}–{{mt.end[11:16]}}{% endif %}{% if mt.location %} · {{mt.location}}{% endif %}</small><h4>{{mt.title or 'Untitled meeting'}}</h4>
+        {% if mt.attendees %}<small>{{mt.attendees[:5]|join(', ')}}{% if mt.attendees|length>5 %} and {{mt.attendees|length-5}} more{% endif %}</small>{% endif %}</div>
+      <div class="inline">
+        {% if mt.task %}<small>Task created</small>{% else %}<form method="post" action="{{url_for('meetings.make_task',pid=p.id,key=mt.key)}}"><button>Make task</button></form>{% endif %}
+        {% if mt.note %}<small>Note added</small>{% else %}<form method="post" action="{{url_for('meetings.make_note',pid=p.id,key=mt.key)}}"><button>Add note</button></form>{% endif %}
+      </div>
+    </div>{% endfor %}
+    {% if not cal.day_items and not day_meetings %}<p>Nothing on this day yet.</p>{% endif %}
     <form method="post" action="{{url_for('issues.task',pid=p.id)}}" class="inline add-on-day">
       <input type="hidden" name="view" value="engagements"><input type="hidden" name="month" value="{{ym}}"><input type="hidden" name="day" value="{{cal.selected.isoformat()}}">
       <input name="title" aria-label="New task title" placeholder="New task on this day" maxlength="200" required>

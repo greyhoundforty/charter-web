@@ -108,3 +108,93 @@ def test_assign_requires_same_origin(make):
                            headers={'Origin': 'https://evil.example'})
     assert response.status_code == 403
     assert app.extensions['charter'].meetings.all()[key_of(app)]['project'] == ''
+
+
+def place(app, client, **over):
+    pid = new_project(client)
+    key = key_of(app, over.get('id', 'm1'))
+    client.post(f'/meetings/{key}/assign', data={'project': pid})
+    return pid, key
+
+
+def tab(client, pid, day='2026-12-14'):
+    return client.get(f'/p/{pid}?tab=engagements&month=2026-12&day={day}').get_data(as_text=True)
+
+
+def test_assigned_meeting_appears_on_its_day(make):
+    app = make(item())
+    client = app.test_client()
+    pid, _ = place(app, client)
+    assert 'chip meeting' in tab(client, pid, day='2026-12-01')
+    page = tab(client, pid)
+    assert 'Make task' in page and 'Add note' in page and 'design review' in page
+    assert 'Nothing on this day yet' not in page
+    assert 'Make task' not in tab(client, pid, day='2026-12-15')
+
+
+def test_make_task_creates_task_due_on_meeting_day(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    tracker = app.extensions['charter'].tracker
+    response = client.post(f'/p/{pid}/meetings/{key}/task')
+    assert response.status_code == 302 and 'day=2026-12-14' in response.headers['Location']
+    assert [(i['title'], i['due_at'][:10]) for i in tracker.issues] == [('Acme Corp: design review', '2026-12-14')]
+    assert app.extensions['charter'].meetings.all()[key]['task'] == 'task-1'
+    assert 'Task created' in tab(client, pid)
+
+
+def test_make_task_twice_creates_one_task(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    client.post(f'/p/{pid}/meetings/{key}/task')
+    client.post(f'/p/{pid}/meetings/{key}/task')
+    assert len(app.extensions['charter'].tracker.issues) == 1
+
+
+def test_add_note_creates_prefilled_note(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    client.post(f'/p/{pid}/meetings/{key}/note')
+    client.post(f'/p/{pid}/meetings/{key}/note')
+    notes = app.extensions['charter'].notes.list(app.config['CHARTER'].data_dir / pid)
+    assert len(notes) == 1
+    assert notes[0]['title'] == 'Acme Corp: design review (2026-12-14)'
+    assert 'a@example.com' in notes[0]['body'] and 'Agenda' in notes[0]['body'] and '14:00–15:00' in notes[0]['body']
+    assert 'Note added' in tab(client, pid)
+
+
+def test_actions_refuse_meeting_of_another_project(make):
+    app = make(item())
+    client = app.test_client()
+    pid, key = place(app, client)
+    other = new_project(client, 'Other Co')
+    assert client.post(f'/p/{other}/meetings/{key}/task').status_code == 404
+    assert client.post(f'/p/{other}/meetings/{key}/note').status_code == 404
+    assert client.post(f'/p/{pid}/meetings/{"0" * 32}/task').status_code == 404
+    assert app.extensions['charter'].tracker.issues == []
+
+
+def test_meeting_of_deleted_project_returns_to_inbox(make):
+    app = make(item())
+    client = app.test_client()
+    pid, _ = place(app, client)
+    assert client.post(f'/p/{pid}/delete').status_code == 302
+    assert 'design review' in client.get('/meetings').get_data(as_text=True)
+
+
+def test_long_agenda_does_not_break_tab(make):
+    app = make(item(body='x' * 99999, attendees=[f'person{i}@example.com' for i in range(500)], title='T' * 999))
+    client = app.test_client()
+    pid, key = place(app, client)
+    assert client.get(f'/p/{pid}?tab=engagements&month=2026-12&day=2026-12-14').status_code == 200
+    client.post(f'/p/{pid}/meetings/{key}/note')
+    assert client.get(f'/p/{pid}').status_code == 200
+
+
+def test_tab_works_with_feature_off(tmp_path):
+    client = create_app(Settings(tmp_path), FakeTracker()).test_client()
+    pid = new_project(client)
+    assert client.get(f'/p/{pid}?tab=engagements').status_code == 200
