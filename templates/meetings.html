@@ -1,0 +1,19 @@
+{% extends 'base.html' %}{% block title %}Meetings{% endblock %}{% block crumb %}Meetings{% endblock %}
+{% block content %}<h1>Meetings inbox <b class="count">{{waiting|length}}</b></h1>
+<p class="hint">Meetings from your calendar that are not on a project yet. Confirm a suggestion or pick a project; later meetings in the same series are suggested the same project.</p>
+{% if not folder_ok %}<p class="hint alert">The meetings folder is not available. Check that OneDrive is synced and the folder is mounted.</p>{% endif %}
+{% for m in waiting %}<section class="panel meeting">
+  <div class="spread"><div><small>{{m.start[:10]}} {{m.start[11:16]}}{% if m.end %}–{{m.end[11:16]}}{% endif %}{% if m.location %} · {{m.location}}{% endif %}</small><h3>{{m.title or 'Untitled meeting'}}</h3>
+  {% if m.attendees %}<small>{{m.attendees[:5]|join(', ')}}{% if m.attendees|length>5 %} and {{m.attendees|length-5}} more{% endif %}</small>{% endif %}</div></div>
+  <form method="post" action="{{url_for('meetings.assign',key=m.key)}}" class="inline">
+    {% if m.suggestion %}<button name="project" value="{{m.suggestion}}" class="button">Confirm: {{names[m.suggestion]}}</button> or {% endif %}
+    <select name="project" aria-label="Project for {{m.title}}" {% if not m.suggestion %}required{% endif %}>
+      <option value="">{{'Another project…' if m.suggestion else 'Choose a project…'}}</option>
+      {% for pid,name in names|dictsort(by='value') %}<option value="{{pid}}">{{name}}</option>{% endfor %}
+    </select>
+    <input name="keyword" maxlength="60" placeholder="Title keyword (optional)" aria-label="Title keyword to remember">
+    <button>Assign</button>
+  </form>
+  <form method="post" action="{{url_for('meetings.dismiss',key=m.key)}}" class="inline"><button>Dismiss</button></form>
+</section>{% else %}<section class="empty"><h3>Nothing to place</h3><p>New meetings appear here after the next import.</p></section>{% endfor %}
+{% endblock %}
