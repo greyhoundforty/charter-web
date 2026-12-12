@@ -150,3 +150,83 @@ def test_changed_bad_file_is_retried(store, inbox_dir):
     write(inbox_dir)
     bump(path)
     assert store.import_folder(inbox_dir) == 1
+
+
+PROJECTS = {'acme': 'Acme Corp', 'beta': 'Beta Labs'}
+
+
+def test_suggest_prefers_series_then_keyword_then_name():
+    rules = dict(series={'S1': 'beta'}, keywords={'beta': ['review']})
+    m = dict(series='S1', title='Acme Corp review')
+    assert meetings.suggest(m, PROJECTS, rules) == 'beta'                  # series beats everything
+    assert meetings.suggest(dict(m, series=''), PROJECTS, rules) == 'beta'  # keyword beats the name
+    assert meetings.suggest(dict(m, series='', title='Acme Corp sync'), PROJECTS, rules) == 'acme'
+    assert meetings.suggest(dict(m, series='', title='Weekly sync'), PROJECTS, rules) is None
+
+
+def test_suggest_ignores_deleted_project_rule():
+    rules = dict(series={'S1': 'gone'}, keywords={'gone': ['sync']})
+    assert meetings.suggest(dict(series='S1', title='sync'), PROJECTS, rules) is None
+
+
+def load(store, inbox_dir, items=None):
+    store.folder.parent.mkdir(exist_ok=True)
+    write(inbox_dir, items=items)
+    store.import_folder(inbox_dir)
+    return next(iter(store.all()))
+
+
+def test_assign_remembers_series_for_later_meetings(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.assign(key, 'beta', keyword=' Design ')
+    again = meeting(id='next-week', title='Weekly sync')
+    write(inbox_dir, 'meetings-2026-12-21.json', items=[again])
+    store.import_folder(inbox_dir)
+    waiting = store.inbox(PROJECTS)
+    assert [m['title'] for m in waiting] == ['Weekly sync'] and waiting[0]['suggestion'] == 'beta'
+    assert store.all()[key]['project'] == 'beta'
+    store.assign(key, 'beta', keyword='design')                              # no duplicate keyword
+    assert store._rules().read()['keywords'] == {'beta': ['design']}
+
+
+def test_assign_unknown_meeting_raises_notfound(store):
+    store.folder.parent.mkdir()
+    with pytest.raises(meetings.NotFound):
+        store.assign('0' * 32, 'acme')
+
+
+def test_inbox_excludes_dismissed_and_assigned(store, inbox_dir):
+    key = load(store, inbox_dir, [meeting(id='a'), meeting(id='b'), meeting(id='c')])
+    keys = sorted(store.all())
+    store.assign(keys[0], 'acme')
+    store.dismiss(keys[1])
+    assert [m['key'] for m in store.inbox(PROJECTS)] == [keys[2]]
+    assert key in keys
+
+
+def test_assignment_to_deleted_project_returns_to_inbox(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.assign(key, 'acme')
+    assert store.inbox(PROJECTS) == []
+    assert [m['key'] for m in store.inbox({'beta': 'Beta Labs'})] == [key]
+
+
+def test_for_project_and_by_day(store, inbox_dir):
+    items = [meeting(id='a', start='2026-12-14T15:00:00'), meeting(id='b', start='2026-12-14T09:00:00'),
+             meeting(id='c', start='2026-12-15T09:00:00')]
+    load(store, inbox_dir, items)
+    for key in store.all():
+        store.assign(key, 'acme')
+    mine = store.for_project('acme')
+    assert len(mine) == 3 and store.for_project('beta') == []
+    days = meetings.by_day(mine)
+    assert [d.isoformat() for d in days] == ['2026-12-14', '2026-12-15']
+    assert [m['id'] for m in days[meetings.date(2026, 12, 14)]] == ['b', 'a']
+
+
+def test_link_records_task_and_note(store, inbox_dir):
+    key = load(store, inbox_dir)
+    store.link(key, task='task-1')
+    store.link(key, note='n1')
+    got = store.all()[key]
+    assert (got['task'], got['note']) == ('task-1', 'n1')

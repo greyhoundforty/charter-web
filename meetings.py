@@ -7,8 +7,9 @@
 import hashlib
 import json
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
+from errors import NotFound
 from storage import JsonDoc
 
 default_log = logging.getLogger('charter.meetings')
@@ -64,6 +65,33 @@ def parse_file(path, log=default_log):
     return [m for m in (_meeting(raw, log) for raw in doc['meetings']) if m]
 
 
+def suggest(meeting, projects, rules):
+    """The project this meeting probably belongs to, or None. ``projects`` maps project id to name.
+
+    First hit wins: the meeting's recurring series, then a keyword the user confirmed for a project, then a
+    project name in the title. A rule that points at a project that no longer exists is ignored.
+    """
+    series = rules.get('series', {}).get(meeting.get('series') or '')
+    if series in projects:
+        return series
+    title = meeting.get('title', '').casefold()
+    for pid, words in rules.get('keywords', {}).items():
+        if pid in projects and any(word in title for word in words):
+            return pid
+    for pid, name in projects.items():
+        if name.casefold() in title:
+            return pid
+    return None
+
+
+def by_day(items):
+    """Meetings grouped by calendar day, each day in start order."""
+    days = {}
+    for item in sorted(items, key=lambda m: m['start']):
+        days.setdefault(date.fromisoformat(item['day']), []).append(item)
+    return days
+
+
 class MeetingStore:
     """Imported meetings and the user's choices, in ``<data>/.meetings/``. The hidden folder is never a project."""
 
@@ -108,3 +136,42 @@ class MeetingStore:
                         doc['meetings'][key] = dict(item, project='', dismissed=False, task='', note='')
                         added += 1
         return added
+
+    def _rules(self):
+        self.folder.mkdir(exist_ok=True)
+        return JsonDoc(self.folder / 'rules.json', default=dict(series={}, keywords={}))
+
+    def _change(self, key, **fields):
+        with self._doc().edit() as doc:
+            if key not in doc['meetings']:
+                raise NotFound()
+            doc['meetings'][key].update(fields)
+            return dict(doc['meetings'][key])
+
+    def assign(self, key, project_id, keyword=''):
+        """Put a meeting on a project and remember its series, and optionally a title keyword, for next time."""
+        found = self._change(key, project=project_id, dismissed=False)
+        word = keyword.strip().casefold()[:60]
+        with self._rules().edit() as rules:
+            if found.get('series'):
+                rules['series'][found['series']] = project_id
+            if word and word not in rules['keywords'].setdefault(project_id, []):
+                rules['keywords'][project_id].append(word)
+
+    def dismiss(self, key):
+        self._change(key, dismissed=True)
+
+    def link(self, key, task=None, note=None):
+        """Record the task or note made from a meeting. Only the arguments given change."""
+        fields = {name: value for name, value in (('task', task), ('note', note)) if value}
+        self._change(key, **fields)
+
+    def inbox(self, projects):
+        """Meetings still to place, with the suggested project (or None) as ``suggestion``, oldest first."""
+        rules = self._rules().read()
+        waiting = [dict(m, key=k, suggestion=suggest(m, projects, rules)) for k, m in self.all().items()
+                   if not m['dismissed'] and m['project'] not in projects]
+        return sorted(waiting, key=lambda m: m['start'])
+
+    def for_project(self, project_id):
+        return [dict(m, key=k) for k, m in self.all().items() if m['project'] == project_id]
