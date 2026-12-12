@@ -72,3 +72,12 @@ article.card{position:relative;padding:0;border:2px solid var(--accent,var(--lin
 .addtag summary::-webkit-details-marker{display:none}.addtag summary:hover,.addtag[open] summary{background:#edf5ff}.addtag{position:relative}.addtag form{position:absolute;left:0;top:36px;z-index:5;width:max-content;max-width:90vw;background:#fff;border:1px solid var(--line);padding:12px;box-shadow:0 4px 12px rgba(0,0,0,.15)}
 .trash{margin-left:auto;display:inline-grid;place-items:center;width:36px;height:36px;color:#525252}.trash:hover,.trash:focus-visible{color:#da1e28;background:#fff1f1}.trash .icon{width:20px;height:20px}
 .project-head{margin-bottom:8px}.project-head p{margin:12px 0 0}
+.tags-head{align-items:flex-start}.tags-head h1{margin-bottom:6px}.tags-head p{margin:0}
+.addtag-page{text-align:right}.addtag-page summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:10px}.addtag-page summary::-webkit-details-marker{display:none}
+.addtag-page[open] form{margin-top:12px;justify-content:flex-end}.addtag-page small{display:block;margin-top:6px}
+.tagrows{list-style:none;margin:20px 0;padding:0;background:#fff;border:1px solid var(--line);max-width:860px}
+.tagrows li{border-top:1px solid var(--line)}.tagrows li:first-child{border-top:0}.tagrows .hint{padding:16px 20px}
+.tagrow{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 20px}.tagrow strong{min-width:110px;font-weight:600}
+.tagurl{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere;color:#0043ce}.tagedit summary{cursor:pointer;color:#0043ce;font-size:14px}
+.tagedit[open]{flex-basis:100%}.tagedit form{margin-top:10px}.tagedit input[name=url]{flex:1;min-width:260px}
+.addtag-page input[name=tag]{width:200px}.addtag-page input[name=url]{width:260px}
