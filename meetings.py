@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 from datetime import date, datetime
+from threading import Event, Lock, Thread
 
 from errors import NotFound
 from storage import JsonDoc
@@ -175,3 +176,43 @@ class MeetingStore:
 
     def for_project(self, project_id):
         return [dict(m, key=k) for k, m in self.all().items() if m['project'] == project_id]
+
+
+class MeetingImporter:
+    """Copies new meetings from the OneDrive folder into the store: once on demand, and on a timer."""
+
+    def __init__(self, store, folder, interval=300, logger=default_log):
+        self.store = store
+        self.folder = folder
+        self.interval = interval
+        self.log = logger
+        self._stop = Event()
+        self._start_lock = Lock()
+        self._thread = None
+
+    def import_once(self):
+        """One import. Never raises: a broken folder or file is logged and the next run tries again."""
+        try:
+            return self.store.import_folder(self.folder, self.log)
+        except Exception:
+            self.log.exception('Meeting import failed')
+            return 0
+
+    def start(self):
+        """Start the periodic thread. Idempotent, and safe to call again after stop()."""
+        with self._start_lock:
+            if self._thread is None:
+                self._stop.clear()
+                self._thread = Thread(target=self._loop, name='charter-meeting-import', daemon=True)
+                self._thread.start()
+
+    def stop(self, timeout=5):
+        with self._start_lock:
+            self._stop.set()
+            thread, self._thread = self._thread, None
+        if thread:
+            thread.join(timeout)
+
+    def _loop(self):
+        while not self._stop.wait(self.interval):
+            self.import_once()

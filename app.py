@@ -9,6 +9,7 @@ from flask import Flask
 import web
 from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from ids import register as register_converters
+from meetings import MeetingImporter, MeetingStore
 from notes import NoteRepo
 from web.common import project_paths
 from workspace import sweep_deleted
@@ -53,7 +54,13 @@ def create_app(settings=None, tracker=None):
     cli = tracker or BeadsCLI(logger=app.logger)
     syncer = IssueSyncer(cli, IssueSnapshots(), lambda: project_paths(settings.data_dir),
                          interval=settings.sync_seconds, logger=app.logger)
-    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, notes=NoteRepo())
+    store = importer = None
+    if settings.meetings_dir:
+        store = MeetingStore(settings.data_dir)
+        importer = MeetingImporter(store, settings.meetings_dir, interval=settings.sync_seconds, logger=app.logger)
+        importer.import_once()
+    app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, notes=NoteRepo(),
+                                                meetings=store, importer=importer)
     register_converters(app)
     web.register(app)
     if settings.preload_templates:
@@ -66,4 +73,6 @@ def create_app(settings=None, tracker=None):
 
     if settings.background_sync:
         syncer.start()  # one thread per process; sync() re-checks freshness under a per-project lock
+        if importer:
+            importer.start()
     return app

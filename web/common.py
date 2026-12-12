@@ -60,3 +60,8 @@ def issue_snapshots():
 
 def note_repo():
     return current_app.extensions['charter'].notes
+
+
+def meeting_store():
+    """The meetings store, or None when CHARTER_MEETINGS_DIR is not set (the feature is off)."""
+    return current_app.extensions['charter'].meetings
