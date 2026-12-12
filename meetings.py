@@ -108,9 +108,10 @@ def suggest(meeting, projects, rules):
     """The project this meeting probably belongs to, or None. ``projects`` maps project id to name.
 
     First hit wins: the meeting's recurring series, then a keyword the user confirmed for a project, then the
-    project's name in the title, then the project's first name word as a part of an attendee's e-mail domain
-    (``acme`` for ``sam@acme.com``). Matches are whole words of at least three characters. A rule that points
-    at a project that no longer exists is ignored.
+    project's name in the title, then the first word of a project's name, found as a whole word in the title or
+    as a part of an attendee's e-mail domain (``finwebtech`` for ``FinWebTech-Renewal``, or ``acme`` for
+    ``sam@acme.com``). A first word that two projects share is never suggested. Matches are whole words of at
+    least three characters. A rule that points at a project that no longer exists is ignored.
     """
     series = rules.get('series', {}).get(meeting.get('series') or '')
     if series in projects:
@@ -122,11 +123,15 @@ def suggest(meeting, projects, rules):
     for pid, name in projects.items():
         if _has_word(title, name.casefold()):
             return pid
-    domains = _domain_words(meeting.get('attendees', []))
+    firsts = {}
     for pid, name in projects.items():
-        first = name.casefold().split()[0] if name.split() else ''
-        if len(first) >= MIN_WORD and first in domains:
-            return pid
+        words = re.findall(r'\w+', name.casefold())
+        if words and len(words[0]) >= MIN_WORD:
+            firsts.setdefault(words[0], []).append(pid)
+    domains = _domain_words(meeting.get('attendees', []))
+    for word, pids in firsts.items():
+        if len(pids) == 1 and (_has_word(title, word) or word in domains):    # a shared first word is ambiguous
+            return pids[0]
     return None
 
 

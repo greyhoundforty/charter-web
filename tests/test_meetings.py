@@ -371,3 +371,22 @@ def test_inbox_is_newest_first_and_dismiss_all_only_touches_the_inbox(store, inb
     assert store.dismiss_all(PROJECTS) == 2
     assert store.inbox(PROJECTS) == [] and store.all()[keys['a']]['project'] == 'acme'
     assert not store.all()[keys['a']]['dismissed']
+
+
+def test_suggest_matches_the_first_word_of_a_project_name():
+    projects = {'fin': 'FinWebTech-Renewal', 'cock': 'Cockroach Labs', 'it': 'IT Ops'}
+    def title(text):
+        return dict(series='', title=text, attendees=[])
+
+    assert meetings.suggest(title('FinWebTech Migration Options with Primaryio'), projects, {}) == 'fin'
+    assert meetings.suggest(title('cockroach sync'), projects, {}) == 'cock'
+    assert meetings.suggest(title('Finweb talk'), projects, {}) is None                       # whole words only
+    assert meetings.suggest(title('Debug it now'), projects, {}) is None                      # 'IT' is too short
+
+
+def test_first_word_shared_by_two_projects_is_not_suggested():
+    projects = {'a': 'American Tall Trees', 'b': 'American Tall Trees'}
+    assert meetings.suggest(dict(series='', title='American kickoff', attendees=[]), projects, {}) is None
+    assert meetings.suggest(dict(series='', title='x', attendees=['p@american.com']), projects, {}) is None
+    both = {'a': 'American Tall Trees', 'b': 'Bitam'}
+    assert meetings.suggest(dict(series='', title='American kickoff', attendees=[]), both, {}) == 'a'
