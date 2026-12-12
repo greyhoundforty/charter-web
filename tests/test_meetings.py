@@ -390,3 +390,17 @@ def test_first_word_shared_by_two_projects_is_not_suggested():
     assert meetings.suggest(dict(series='', title='x', attendees=['p@american.com']), projects, {}) is None
     both = {'a': 'American Tall Trees', 'b': 'Bitam'}
     assert meetings.suggest(dict(series='', title='American kickoff', attendees=[]), both, {}) == 'a'
+
+
+@pytest.mark.parametrize('title, guess', [
+    ('Acme: network design review', 'Acme'),
+    ('[EXTERNAL] Re: Foodirect - PVS', 'Foodirect'),
+    ('FinWebTech Migration Options with Primaryio', 'FinWebTech Migration Options'),
+    ('Kronos and IBM follow up meeting', 'Kronos and IBM follow up meeting'),
+    ('Fwd: Cockroach Labs | weekly', 'Cockroach Labs'),
+    ('', ''),
+    ('Re: ', ''),
+    ('x' * 300, 'x' * 60),
+])
+def test_guess_project_name(title, guess):
+    assert meetings.guess_project_name(title) == guess

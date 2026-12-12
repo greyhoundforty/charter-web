@@ -3,9 +3,10 @@ from flask import Blueprint, current_app, redirect, render_template, request, ur
 
 from engagements import parse_day
 from errors import NotFound, ValidationError
-from meetings import note_for
+from meetings import guess_project_name, note_for
 from storage import lock
 from web.common import (
+    field,
     issue_syncer,
     issue_tracker,
     meeting_store,
@@ -16,6 +17,7 @@ from web.common import (
     summary,
 )
 from web.issues import back_to_calendar
+from web.projects import create_project
 
 bp = Blueprint('meetings', __name__)
 
@@ -35,6 +37,7 @@ def inbox():
     names = project_names()
     store = meeting_store()
     return render_template('meetings.html', waiting=store.inbox(names), dismissed=store.dismissed(), names=names,
+                           guess=guess_project_name,
                            folder_ok=current_app.config['CHARTER'].meetings_dir.is_dir())
 
 
@@ -51,6 +54,17 @@ def assign(key):
     if len(keyword) > 60:
         raise ValidationError('Keep the keyword under 60 characters.')
     meeting_store().assign(key, pid, keyword)
+    return redirect(url_for('meetings.inbox'))
+
+
+@bp.post('/meetings/<hex32:key>/create-project')
+def create_project_for(key):
+    """Make a new project for a meeting and put the meeting on it, so new clients start from the Inbox."""
+    store = meeting_store()
+    name = field('name', 120)
+    if key not in store.all():
+        raise NotFound()
+    store.assign(key, create_project(name))
     return redirect(url_for('meetings.inbox'))
 
 

@@ -135,6 +135,20 @@ def suggest(meeting, projects, rules):
     return None
 
 
+TITLE_PREFIX = re.compile(r'^\s*(?:\[[^\]]*\]\s*|(?:re|fwd?|fw)\s*:\s*)+', re.IGNORECASE)
+TITLE_BREAK = re.compile(r'\s*(?::|\s[-–—|]\s|\swith\s)\s*', re.IGNORECASE)
+
+
+def guess_project_name(title):
+    """A starting point for a new project's name: the title without "[EXTERNAL]" or "Re:", up to the first break.
+
+    Breaks are a colon, a dash or bar with spaces around it, or the word "with". It is only a guess for the user
+    to edit.
+    """
+    stripped = TITLE_PREFIX.sub('', title or '')
+    return TITLE_BREAK.split(stripped, maxsplit=1)[0].strip()[:60]
+
+
 def by_day(items):
     """Meetings grouped by calendar day, each day in start order."""
     days = {}

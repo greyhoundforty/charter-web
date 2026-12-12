@@ -290,3 +290,41 @@ def test_day_panel_links_to_the_note_and_more_counts_meetings(make):
     nid = app.extensions['charter'].meetings.all()[key_of(app, 'm1')]['note']
     assert f'href="/p/{pid}/note/{nid}"' in page
     assert '+3 more' in page                                            # five meetings, two shown in the cell
+
+
+def test_create_project_from_a_meeting(make):
+    app = make(item(title='Newco: kickoff', series='S9'), item(id='m2', series='S9', title='Weekly sync'))
+    client = app.test_client()
+    key = key_of(app)
+    page = client.get('/meetings').get_data(as_text=True)
+    assert 'value="Newco"' in page and 'Create and assign' in page            # a guessed name to edit
+    response = client.post(f'/meetings/{key}/create-project', data={'name': 'Newco Inc'})
+    assert response.status_code == 302 and response.headers['Location'].endswith('/meetings')
+    store = app.extensions['charter'].meetings
+    pid = store.all()[key]['project']
+    assert pid.startswith('newco-inc-') and 'Newco Inc' in client.get('/').get_data(as_text=True)
+    assert client.get(f'/p/{pid}').status_code == 200
+    page = client.get('/meetings').get_data(as_text=True)                      # the same series is suggested next
+    assert 'Confirm: Newco Inc' in page and 'Weekly sync' in page
+
+
+def test_create_project_from_a_meeting_needs_a_name_and_a_known_meeting(make):
+    app = make(item())
+    client = app.test_client()
+    key = key_of(app)
+    assert client.post(f'/meetings/{key}/create-project', data={'name': '  '}).status_code == 400
+    assert client.post(f'/meetings/{key}/create-project', data={'name': 'x' * 121}).status_code == 400
+    assert client.post(f'/meetings/{"0" * 32}/create-project', data={'name': 'Newco'}).status_code == 404
+    assert app.extensions['charter'].meetings.all()[key]['project'] == ''
+    assert not [p for p in app.config['CHARTER'].data_dir.iterdir() if not p.name.startswith('.')]
+
+
+def test_create_project_from_a_meeting_is_off_without_the_feature(tmp_path):
+    client = create_app(Settings(tmp_path), FakeTracker()).test_client()
+    assert client.post(f'/meetings/{"0" * 32}/create-project', data={'name': 'Newco'}).status_code == 404
+
+
+def test_new_project_form_still_works(make):
+    client = make().test_client()
+    assert client.post('/new', data={'name': 'Plain Project', 'tags': ''}).status_code == 302
+    assert 'Plain Project' in client.get('/').get_data(as_text=True)
