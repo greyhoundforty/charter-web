@@ -28,7 +28,7 @@ def forbid_reading_templates(app, monkeypatch):
 def visit_every_kind_of_page(client):
     pid = client.post('/new', data={'name': 'Acme'}).location.rsplit('/', 1)[-1]
     client.post(f'/p/{pid}/note', data={'title': 'T', 'body': 'b'})
-    pages = ['/', '/new', '/tags', '/issues', '/issues?partial=1', '/nope', '/p/Bad_Slug',
+    pages = ['/', '/new', '/tags', '/tasks', '/tasks?partial=1', '/nope', '/p/Bad_Slug',
              f'/p/{pid}', f'/p/{pid}?tab=documents', f'/p/{pid}?tab=tasks', f'/p/{pid}?tab=engagements',
              f'/p/{pid}?tab=engagements&day=2026-12-17', f'/p/{pid}/links', f'/p/{pid}/tags', f'/p/{pid}/note',
              f'/p/{pid}/delete']

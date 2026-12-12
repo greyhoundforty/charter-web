@@ -1,7 +1,7 @@
-{% extends 'base.html' %}{% block title %}Issues dashboard{% endblock %}{% block crumb %}Issues dashboard{% endblock %}
-{% block content %}<section class="hero"><div><div class="eyebrow">{{icon('task')}} ISSUE TRACKING</div><h1>Issues dashboard</h1><p>Beads issues across your projects, ordered by priority.</p></div></section>
+{% extends 'base.html' %}{% block title %}Task Dashboard{% endblock %}{% block crumb %}Task Dashboard{% endblock %}
+{% block content %}<section class="hero"><div><div class="eyebrow">{{icon('task')}} TASK TRACKING</div><h1>Task Dashboard</h1><p>Tasks across your clients, ordered by priority.</p></div></section>
 {% include '_issue_composers.html' %}
-<div class="section-head"><h2>Issues {{issue_count(rows|length)}}</h2><form class="inline" method="get"><select aria-label="Project filter" name="project"><option value="">All projects</option>{% for p in projects %}<option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select><select aria-label="Issue status" name="status"><option value="">All statuses</option>{% for value in statuses %}<option value="{{value}}" {% if value==status %}selected{% endif %}>{{value|replace('_',' ')|capitalize}}</option>{% endfor %}</select><button>Filter</button></form></div>
+<div class="section-head"><h2>Tasks {{issue_count(rows|length)}}</h2><form class="inline" method="get"><select aria-label="Project filter" name="project"><option value="">All projects</option>{% for p in projects %}<option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>{{p.name}}</option>{% endfor %}</select><select aria-label="Task status" name="status"><option value="">All statuses</option>{% for value in statuses %}<option value="{{value}}" {% if value==status %}selected{% endif %}>{{value|replace('_',' ')|capitalize}}</option>{% endfor %}</select><button>Filter</button></form></div>
 {% if projects %}
 <form method="post" action="{{url_for('issues.sync')}}" class="inline sync-controls">
   <input type="hidden" name="project" value="{{selected}}"><input type="hidden" name="status" value="{{status}}">

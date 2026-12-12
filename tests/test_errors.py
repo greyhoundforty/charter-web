@@ -34,7 +34,7 @@ def test_tracker_failure_is_503(client, monkeypatch):
     pid = next(p.name for p in client.application.config['CHARTER'].data_dir.iterdir() if not p.name.startswith('.'))
 
     def fail(*args, **kwargs):
-        raise TrackerUnavailable('The issue tracker could not finish this operation. Please retry.')
+        raise TrackerUnavailable('The task tracker could not finish this operation. Please retry.')
     monkeypatch.setattr('beads.BeadsCLI.run', fail)
     response = client.post(f'/p/{pid}/tasks', data={'title': 'x'})
     assert response.status_code == 503
@@ -45,4 +45,4 @@ def test_tracker_failure_is_503(client, monkeypatch):
 def test_bad_priority_is_400(client, priority):
     client.post('/new', data={'name': 'Acme'})
     pid = next(p.name for p in client.application.config['CHARTER'].data_dir.iterdir() if not p.name.startswith('.'))
-    assert client.post('/issues/new', data={'project': pid, 'title': 't', 'priority': priority}).status_code == 400
+    assert client.post('/tasks/new', data={'project': pid, 'title': 't', 'priority': priority}).status_code == 400

@@ -52,7 +52,7 @@ class BeadsCLI:
                                      'GIT_CEILING_DIRECTORIES': str(tasks.parent)})
         if result.returncode:
             self.log.error('Beads failed: %s', result.stderr)
-            raise TrackerUnavailable('The issue tracker could not finish this operation. Please retry.')
+            raise TrackerUnavailable('The task tracker could not finish this operation. Please retry.')
         return result.stdout
 
     def init(self, project):

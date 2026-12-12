@@ -119,8 +119,8 @@ def test_leftovers_are_invisible_to_listings_and_syncs(data):
     app = create_app(Settings(data, background_sync=False), tracker=FakeTracker())
     client = app.test_client()
     home = client.get('/').get_data(as_text=True)
-    assert 'keep' in home and 'ghost' not in home and client.get('/issues').status_code == 200
-    assert client.post('/issues/sync').status_code == 302
+    assert 'keep' in home and 'ghost' not in home and client.get('/tasks').status_code == 200
+    assert client.post('/tasks/sync').status_code == 302
 
 
 def test_failed_removal_hides_the_project_and_says_where_the_leftover_is(data, monkeypatch):
@@ -261,7 +261,7 @@ def test_deleting_a_project_with_a_real_beads_tracker(data):
     assert (data / pid / 'tasks' / '.beads').is_dir()
     assert client.post(f'/p/{pid}/delete').status_code == 302
     assert not (data / pid).exists() and leftovers(data) == []
-    assert client.get('/issues').status_code == 200
+    assert client.get('/tasks').status_code == 200
 
 
 def test_a_symlinked_project_directory_is_refused(web, two_projects, data):

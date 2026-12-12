@@ -7,7 +7,7 @@
 ## 1. Summary
 
 Charter is a single-user, local, folder-backed Flask application for tracking client engagements: links, tags, notes,
-documents, [Beads](https://github.com/gastownhall/beads) tasks, an issues dashboard, and a per-project calendar.
+documents, [Beads](https://github.com/gastownhall/beads) tasks, a task dashboard, and a per-project calendar.
 
 | | At the first analysis | Now |
 |---|---|---|
@@ -17,7 +17,7 @@ documents, [Beads](https://github.com/gastownhall/beads) tasks, an issues dashbo
 | Tooling | none | ruff (E, F, W, I, B at 120 columns), pytest, `pyproject.toml`, GitHub Actions CI (lint and tests on Python 3.12 and 3.13, plus a Docker build that is started and used) |
 | Entry points | `app:app`, a module that created directories on import | `create_app(settings, tracker)` and `wsgi.py` |
 | Integrations | Beads and Bob tangled into the views | Beads behind `beads.py`; Bob removed |
-| Features | projects, links, tags, notes, documents, tasks, issues dashboard, Bob chats | the same minus Bob, plus project deletion, the engagements calendar, collapsed project cards, a Host allowlist and security headers |
+| Features | projects, links, tags, notes, documents, tasks, task dashboard, Bob chats | the same minus Bob, plus project deletion, the engagements calendar, collapsed project cards, a Host allowlist and security headers |
 
 **Verdict.** The structural problems the first analysis found are fixed: layering, duplicated persistence idioms,
 `abort()` in helpers, import-time side effects, module-global scheduler state, and untestable views. The four items this

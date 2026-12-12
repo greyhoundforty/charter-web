@@ -34,7 +34,7 @@ Charter is a Flask application with no database server. Each project is a folder
 |---|---|
 | `app.py` | `Settings` and the `create_app()` factory. Also the `flask configure-trackers` command. |
 | `wsgi.py` | The server entry point. Turns on the background task sync. Tests and CLI commands use `create_app()` directly and start no threads. |
-| `web/` | The web layer, one blueprint per area: `projects`, `tags`, `notes`, `docs`, `issues`. `web/common.py` holds form and project helpers, and `web/__init__.py` holds the host and origin checks, template filters and error pages. |
+| `web/` | The web layer, one blueprint per area: `projects`, `tags`, `notes`, `docs`, `issues` (the Task Dashboard and the task actions; the name predates the rename), `meetings`. `web/common.py` holds form and project helpers, and `web/__init__.py` holds the host and origin checks, template filters and error pages. |
 | `beads.py` | Everything about tasks, with no Flask: `BeadsCLI` (a thin wrapper around `bd`), `IssueSnapshots` (the saved task list per project) and `IssueSyncer` (background and manual refresh, and write-through). |
 | `meetings.py` | Meetings from the daily OneDrive files: parse and validate a file, store meetings and the user's project choices under `data/.meetings/`, suggest a project, and a background importer. |
 | `engagements.py` | The calendar: pure functions that place tasks on days, build the month grid and 12-month strip, and compute the headline numbers. |
@@ -43,7 +43,7 @@ Charter is a Flask application with no database server. Each project is a folder
 | `storage.py` | Atomic writes, file locks and `JsonDoc`, a locked read-modify-write of one JSON file. |
 | `ids.py` | The `slug` and `hex32` URL converters and their patterns. |
 | `errors.py` | Domain errors. They carry an HTTP status and never import Flask. The web layer turns them into error pages. |
-| `templates/`, `static/` | Server-rendered pages. The only JavaScript is `static/issue-refresh.js`, which refreshes the issues dashboard. |
+| `templates/`, `static/` | Server-rendered pages. The only JavaScript is `static/issue-refresh.js`, which refreshes the Task Dashboard. |
 | `seed/links.json` | The link fields a new project starts with. |
 
 Dependencies point one way: `web` uses the Flask-free modules, and those never import `web`. That is why most behaviour can be tested without a request.

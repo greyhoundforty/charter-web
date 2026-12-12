@@ -1,4 +1,4 @@
-"""The issues dashboard and project task actions. Views only read snapshots; writes go through the syncer."""
+"""The task dashboard and project task actions. Views only read snapshots; writes go through the syncer."""
 import re
 from time import time
 
@@ -77,14 +77,14 @@ def schedule(pid):
     return back_to_calendar(pid, parse_day(due) if due else None)
 
 
-@bp.post('/issues/new')
+@bp.post('/tasks/new')
 def new():
     path = project_dir(field('project', 120))
     create_issue(path)
     return redirect(url_for('issues.dashboard', project=path.name, status='open'))
 
 
-@bp.post('/issues/sync')
+@bp.post('/tasks/sync')
 def sync():
     selected = request.form.get('project', '')
     paths = [project_dir(selected)] if selected else project_paths(root())
@@ -95,6 +95,13 @@ def sync():
 
 
 @bp.get('/issues')
+def legacy_dashboard():
+    """The dashboard used to live at /issues, so old bookmarks keep working."""
+    query = request.query_string.decode('latin-1')
+    return redirect(url_for('issues.dashboard') + ('?' + query if query else ''), 301)
+
+
+@bp.get('/tasks')
 def dashboard():
     rows, failed, pending, stamps = [], [], [], []
     projects = sorted((summary(p) for p in project_paths(root())), key=lambda p: p['name'].casefold())

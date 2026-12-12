@@ -5,7 +5,7 @@
   <ul>
     <li>{{stats.notes}} note{{'' if stats.notes==1 else 's'}}</li>
     <li>{{stats.documents}} uploaded document{{'' if stats.documents==1 else 's'}}</li>
-    <li>{{stats.issues}} task{{'' if stats.issues==1 else 's'}} in its issue tracker</li>
+    <li>{{stats.issues}} task{{'' if stats.issues==1 else 's'}}</li>
   </ul>
   <p>Resource tags are shared across projects and are kept.</p>
   <form method="post" class="actions"><button class="danger">Delete project permanently</button><a href="{{url_for('projects.show',pid=p.id)}}">Cancel</a></form>

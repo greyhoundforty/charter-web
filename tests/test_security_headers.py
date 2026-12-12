@@ -37,7 +37,7 @@ def test_the_policy_is_what_we_expect():
 
 
 @pytest.mark.parametrize('path', [
-    '/', '/tags', '/issues', '/issues?partial=1', '/new', '/static/style.css', '/static/issue-refresh.js',
+    '/', '/tags', '/tasks', '/tasks?partial=1', '/new', '/static/style.css', '/static/issue-refresh.js',
     '/static/icons/folder.svg',
 ])
 def test_pages_and_static_files_are_hardened(client, path):

@@ -13,7 +13,7 @@ Everything lives in plain files in a folder on your machine. There is no databas
 - **A project per client**, shown on the Projects page as a collapsed card in its own colour, so a long client list fits on one screen. Open a card for the links you use most (CRM record, deal tools, shared folder) and the project's tags.
 - **Resource tags** that link to the right documentation, set once and shared across projects.
 - **Markdown notes** and **uploaded documents** for each project.
-- **Tasks** backed by [Beads](https://github.com/gastownhall/beads), with an **issues dashboard** that lists every open task across every client, by priority.
+- **Tasks** backed by [Beads](https://github.com/gastownhall/beads), with a **Task Dashboard** that lists every open task across every client, by priority.
 - **An engagements calendar** per project. Tasks sit on a month grid by due date, completed work sits on the day it was done, and a 12-month strip shows at a glance which clients you have gone quiet on.
 - **Safe deletion** of projects you no longer need.
 
@@ -21,7 +21,7 @@ Everything lives in plain files in a folder on your machine. There is no databas
 |---|---|
 | ![A project page with links, tags and notes](docs/screenshots/project.png) | ![The engagements calendar](docs/screenshots/engagements.png) |
 
-![The issues dashboard](docs/screenshots/issues.png)
+![The Task Dashboard](docs/screenshots/issues.png)
 
 ## Quick start
 
@@ -72,9 +72,9 @@ The default link fields come from [`seed/links.json`](seed/links.json), and new 
 
 **Notes** are Markdown, shown rendered on the project page, and editing warns you if the note changed since you opened it. **Documents** are any files you upload; they download as attachments.
 
-### Tasks and the issues dashboard
+### Tasks and the Task Dashboard
 
-Each project has its own Beads task list. Add tasks on the project's **Tasks** tab, close them with one click, and see all open work across all clients on the **Issues dashboard**, filtered by project or status.
+Each project has its own Beads task list. Add tasks on the project's **Tasks** tab, close them with one click, and see all open work across all clients on the **Task Dashboard**, filtered by project or status.
 
 Pages read a saved copy of each task list, so they stay fast. The copy refreshes every five minutes in the background and whenever you change a task. **Sync now** refreshes immediately, which is useful after using `bd` on the command line in a project's `tasks` folder.
 

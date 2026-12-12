@@ -91,8 +91,8 @@ def test_create_app_uses_injected_tracker_end_to_end(web):
     pid = client.post('/new', data={'name': 'Acme'}).location.rsplit('/', 1)[-1]
     assert tracker.calls == ['init']
     data = {'project': pid, 'title': 'Schedule review', 'priority': '1'}
-    assert client.post('/issues/new', data=data).status_code == 302
-    assert b'Schedule review' in client.get('/issues').data
+    assert client.post('/tasks/new', data=data).status_code == 302
+    assert b'Schedule review' in client.get('/tasks').data
     assert b'Schedule review' in client.get(f'/p/{pid}?tab=tasks').data
     task_id = tracker.issues[0]['id']
     assert client.post(f'/p/{pid}/tasks', data={'close': task_id}).status_code == 302
@@ -103,7 +103,7 @@ def test_get_pages_never_call_the_tracker(web):
     client, tracker = web
     pid = client.post('/new', data={'name': 'Acme'}).location.rsplit('/', 1)[-1]
     tracker.calls.clear()
-    for url in ('/issues', f'/p/{pid}?tab=tasks', f'/p/{pid}', '/'):
+    for url in ('/tasks', f'/p/{pid}?tab=tasks', f'/p/{pid}', '/'):
         assert client.get(url).status_code == 200
     assert tracker.calls == []
 
@@ -112,9 +112,9 @@ def test_sync_endpoint_refreshes_from_tracker(web):
     client, tracker = web
     pid = client.post('/new', data={'name': 'Acme'}).location.rsplit('/', 1)[-1]
     tracker.issues = [dict(id='task-9', title='Added elsewhere', priority=2, status='open', created_at='2026-01-01')]
-    assert b'Added elsewhere' not in client.get('/issues').data
-    client.post('/issues/sync', data={'project': pid})
-    assert b'Added elsewhere' in client.get('/issues').data
+    assert b'Added elsewhere' not in client.get('/tasks').data
+    client.post('/tasks/sync', data={'project': pid})
+    assert b'Added elsewhere' in client.get('/tasks').data
 
 
 def test_background_sync_starts_with_app_and_not_from_get(tmp_path):
@@ -122,7 +122,7 @@ def test_background_sync_starts_with_app_and_not_from_get(tmp_path):
         return sum(t.name == 'charter-issue-sync' for t in threading.enumerate())
     before = sync_threads()
     quiet = create_app(Settings(tmp_path, background_sync=False), tracker=FakeTracker())
-    quiet.test_client().get('/issues')
+    quiet.test_client().get('/tasks')
     assert sync_threads() == before                  # a GET no longer starts the worker
     loud = create_app(Settings(tmp_path, background_sync=True), tracker=FakeTracker())
     try:

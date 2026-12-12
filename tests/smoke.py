@@ -62,29 +62,29 @@ with TemporaryDirectory() as workspace:
     assert client.get(first+'/docs/brief.txt').data == b'brief'
     post(first+'/tasks', {'title':'Confirm scope'})
     second_id = second.split('/')[-1]
-    assert client.post('/issues/new', data={'project':second_id, 'title':'Invalid', 'priority':'5'}).status_code == 400
-    post('/issues/new', {'project':second_id, 'title':'Schedule review', 'priority':'1'})
+    assert client.post('/tasks/new', data={'project':second_id, 'title':'Invalid', 'priority':'5'}).status_code == 400
+    post('/tasks/new', {'project':second_id, 'title':'Schedule review', 'priority':'1'})
     import json
     second_tasks = Path(workspace) / second_id / 'tasks'
     saved = json.loads(subprocess.check_output(['bd','list','--json'], cwd=second_tasks))[0]
     assert saved['title'] == 'Schedule review' and saved['priority'] == 1
-    dashboard = page('/issues')
+    dashboard = page('/tasks')
     assert 'Confirm scope' in dashboard and 'Schedule review' in dashboard
-    assert 'Confirm scope' not in page('/issues?project='+second.split('/')[-1])
+    assert 'Confirm scope' not in page('/tasks?project='+second.split('/')[-1])
     import json
 
     from beads import BeadsCLI
     tid = json.loads(BeadsCLI().run(project,'list','--json'))[0]['id']
     subprocess.run(['bd','update',tid,'--status','in_progress'], cwd=tasks, check=True)
-    post('/issues/sync', {'project':project.name, 'status':'in_progress'})
-    assert 'Confirm scope' in page('/issues?status=in_progress')
-    assert 'Confirm scope' not in page('/issues?status=open')
-    assert 'Confirm scope' not in page('/issues?status=in_progress&project='+second.split('/')[-1])
+    post('/tasks/sync', {'project':project.name, 'status':'in_progress'})
+    assert 'Confirm scope' in page('/tasks?status=in_progress')
+    assert 'Confirm scope' not in page('/tasks?status=open')
+    assert 'Confirm scope' not in page('/tasks?status=in_progress&project='+second.split('/')[-1])
     post(first+'/tasks', {'close':tid})
-    dashboard = page('/issues')
+    dashboard = page('/tasks')
     assert 'Confirm scope' in dashboard and 'Schedule review' in dashboard
-    assert 'Confirm scope' not in page('/issues?status=open')
-    assert 'Confirm scope' in page('/issues?status=closed')
+    assert 'Confirm scope' not in page('/tasks?status=open')
+    assert 'Confirm scope' in page('/tasks?status=closed')
     assert 'Confirm scope' in page(first+'?tab=tasks')
     from unittest.mock import patch
     with patch('beads.BeadsCLI.run', side_effect=AssertionError('Unexpected Beads cache miss')):
@@ -93,12 +93,12 @@ with TemporaryDirectory() as workspace:
     host_issue = json.loads(subprocess.check_output(
         ['bd', 'create', '--title=Host task', '--type=task', '--json'], cwd=tasks, text=True))
     with patch('beads.BeadsCLI.run', side_effect=AssertionError('GET should only read snapshots')):
-        assert 'Host task' not in page('/issues')
-    post('/issues/sync', {})
-    assert 'Host task' in page('/issues')
+        assert 'Host task' not in page('/tasks')
+    post('/tasks/sync', {})
+    assert 'Host task' in page('/tasks')
     subprocess.run(['bd', 'close', host_issue['id']], cwd=tasks, check=True, stdout=subprocess.DEVNULL)
-    post('/issues/sync', {})
-    assert 'Host task' not in page('/issues?status=open')
+    post('/tasks/sync', {})
+    assert 'Host task' not in page('/tasks?status=open')
     subprocess.run(['git', 'config', '--local', 'beads.role', 'contributor'], cwd=tasks, check=True)
     from beads import configure_tracker
     configure_tracker(tasks)
