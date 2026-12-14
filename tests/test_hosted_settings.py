@@ -50,7 +50,7 @@ def test_blank_values_count_as_missing():
         read({**FULL, 'CHARTER_SECRET_KEY': '   '})
 
 
-@pytest.mark.parametrize('name', ['CHARTER_OIDC_DISCOVERY_URL', 'CHARTER_OIDC_CLIENT_ID', 'CHARTER_OIDC_CLIENT_SECRET'])
+@pytest.mark.parametrize('name', auth.OIDC_SETTINGS)
 def test_oidc_settings_without_the_switch_are_an_error(name):
     with pytest.raises(ConfigError, match='CHARTER_REQUIRE_AUTH'):
         read({name: 'x'})

@@ -9,6 +9,7 @@
 !storage.py
 !urls.py
 !workspace.py
+!workspaces.py
 !ids.py
 !importer.py
 !meetings.py
