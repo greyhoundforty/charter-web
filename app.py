@@ -9,7 +9,7 @@ from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import web
-from auth import AuthlibOIDC, HostedSettings, hosted_settings_from_env
+from auth import SESSION_HOURS, AuthlibOIDC, HostedSettings, hosted_settings_from_env
 from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from ids import register as register_converters
 from meetings import MeetingImporter, MeetingStore
@@ -62,7 +62,8 @@ def create_app(settings=None, tracker=None, oidc=None):
     if settings.hosted:
         app.secret_key = settings.hosted.secret_key
         app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
-                          PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+                          PERMANENT_SESSION_LIFETIME=timedelta(hours=SESSION_HOURS),
+                          SESSION_REFRESH_EACH_REQUEST=False)        # the cookie keeps its sign-in expiry
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)       # we only listen behind a proxy
         oidc = oidc or AuthlibOIDC(app, settings.hosted)
     cli = tracker or BeadsCLI(logger=app.logger)

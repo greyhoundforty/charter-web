@@ -132,6 +132,22 @@ def test_every_project_route_404s_for_another_persons_project(both, app):
     assert len(checked) >= 20 and tree(data(app) / 'users' / A) == before
 
 
+def test_routes_not_keyed_on_a_project_id_ignore_another_persons_project_id(both, app):
+    sam, lee = both
+    pid, _ = rich_project(sam)
+    before = tree(data(app) / 'users' / A)
+    tracker = app.extensions['charter'].tracker
+    tracker.calls.clear()
+    for path in (f'/tasks?project={pid}', f'/issues?project={pid}&status=open', f'/tasks?project={pid}&partial=1'):
+        page = lee.get(path, follow_redirects=True)
+        text = page.get_data(as_text=True)
+        assert 'Secret task' not in text and 'Sams Secret Project' not in text and pid not in text.split('<main>')[-1]
+    for path in ('/tasks/new', '/tasks/sync'):
+        assert lee.post(path, data={'project': pid, 'title': 'injected', 'priority': '2'}).status_code == 404
+    assert tree(data(app) / 'users' / A) == before
+    assert 'list_all' not in tracker.calls and 'create' not in tracker.calls
+
+
 def test_documents_are_kept_in_separate_workspaces(both, app):
     sam, lee = both
     sams, lees = make_project(sam, 'Acme'), make_project(lee, 'Acme')

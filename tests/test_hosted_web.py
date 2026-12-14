@@ -144,6 +144,35 @@ def test_session_cookie_flags(web):
     assert timedelta(hours=11, minutes=50) < expires - datetime.now(timezone.utc) < timedelta(hours=12, minutes=10)
 
 
+def test_the_session_ends_twelve_hours_after_sign_in_however_active_the_person_is(web):
+    import time
+    web.sign_in()
+    assert web.get('/').status_code == 200
+    with web.client.session_transaction(base_url=HOST) as session:
+        session['iat'] = int(time.time()) - 13 * 3600
+    assert web.get('/').status_code == 302
+    web.sign_in()
+    with web.client.session_transaction(base_url=HOST) as session:
+        session['iat'] = int(time.time()) - 11 * 3600
+    assert web.get('/').status_code == 200
+
+
+@pytest.mark.parametrize('iat', [None, 'yesterday', -1, 10 ** 12, True, [], 0])
+def test_a_session_without_a_sensible_sign_in_time_is_signed_out(web, iat):
+    web.sign_in()
+    with web.client.session_transaction(base_url=HOST) as session:
+        if iat is None:
+            session.pop('iat', None)
+        else:
+            session['iat'] = iat
+    assert web.get('/').status_code == 302
+
+
+def test_ordinary_requests_do_not_extend_the_cookie(web):
+    web.sign_in()
+    assert 'Set-Cookie' not in web.get('/').headers and 'Set-Cookie' not in web.get('/tags').headers
+
+
 def test_a_new_sign_in_replaces_any_earlier_session(web, oidc):
     web.sign_in()
     oidc.claims = LEE
@@ -226,8 +255,7 @@ def test_uploaded_documents_land_in_the_workspace(web, app):
     assert (data(app) / 'users' / uid / pid / 'docs' / 'brief.txt').read_bytes() == b'hello'
 
 
-def test_root_is_the_persons_folder_while_signed_in_and_never_the_data_folder_otherwise(web, app):
-    web.sign_in()
+def test_root_has_no_silent_fallback_to_the_data_folder_when_nobody_is_signed_in(app):
     with app.test_request_context('/'):
         with pytest.raises(RuntimeError):
             root()                                                 # nobody is signed in here: no silent fallback

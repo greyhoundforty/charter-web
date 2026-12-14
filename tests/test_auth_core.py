@@ -41,7 +41,7 @@ def test_claims_that_are_not_a_mapping_are_refused(claims_in):
         auth.identity_from_claims(claims_in, ALLOWED)
 
 
-@pytest.mark.parametrize('verified', [True, 'true', None, 'yes', 1])
+@pytest.mark.parametrize('verified', [True, 'true', 'TRUE', ' true ', None])
 def test_verified_true_or_absent_is_fine(verified):
     assert auth.identity_from_claims(claims(email_verified=verified), ALLOWED).email == 'sam@example.org'
     absent = claims()
@@ -52,6 +52,19 @@ def test_verified_true_or_absent_is_fine(verified):
 @pytest.mark.parametrize('name', [None, '', '   ', 5, ['x']])
 def test_name_falls_back_to_email(name):
     assert auth.identity_from_claims(claims(name=name), ALLOWED).name == 'sam@example.org'
+
+
+@pytest.mark.parametrize('verified', [0, 1, 'no', 'yes', 'unverified', '', 'false', 'True!', [], {}, 'null'])
+def test_anything_but_true_is_refused(verified):
+    with pytest.raises(Forbidden):
+        auth.identity_from_claims(claims(email_verified=verified), ALLOWED)
+
+
+@pytest.mark.parametrize('email', ['\u212Aate@example.org', 'sam@example.org\u200b', 'sam@ex\u0430mple.org',
+                                   'ｓam@example.org'])
+def test_non_ascii_addresses_never_match_the_list(email):
+    with pytest.raises(Forbidden):
+        auth.identity_from_claims(claims(email=email), frozenset({'kate@example.org', 'sam@example.org'}))
 
 
 def test_nobody_is_allowed_when_the_list_is_empty():

@@ -18,16 +18,45 @@ def test_off_by_default():
     assert read({}) is None
 
 
-@pytest.mark.parametrize('switch', ['1', 'true', 'TRUE', 'yes', 'YES', ' Yes '])
+@pytest.mark.parametrize('switch', ['1', 'true', 'TRUE', 'yes', 'YES', ' Yes ', 'on', 'ON'])
 def test_all_settings_turn_it_on(switch):
     hosted = read({**FULL, 'CHARTER_REQUIRE_AUTH': switch})
     assert hosted.client_id == 'client' and hosted.client_secret == 'secret' and hosted.secret_key == 'k' * 32
     assert hosted.discovery_url.startswith('https://appid.example.org') and hosted.allowed_emails == {'sam@example.org'}
 
 
-@pytest.mark.parametrize('switch', ['', '0', 'false', 'no', 'off'])
+@pytest.mark.parametrize('switch', ['', '0', 'false', 'no', 'off', ' OFF ', 'False'])
 def test_other_switch_values_mean_off(switch):
     assert read({'CHARTER_REQUIRE_AUTH': switch}) is None
+
+
+@pytest.mark.parametrize('switch', ['enabled', 'y', 'tru', '2', 'yess', 'hosted', 'sí'])
+def test_a_switch_value_that_is_not_understood_is_an_error_not_off(switch):
+    with pytest.raises(ConfigError, match='CHARTER_REQUIRE_AUTH'):
+        read({'CHARTER_REQUIRE_AUTH': switch})
+
+
+@pytest.mark.parametrize('name', ['CHARTER_REQUIRE_AUTHENTICATION', 'CHARTER_REQUIRE_AUTH_', 'CHARTER_REQUIRE_AUTHN',
+                                  'CHARTER_OIDC_CLIENTID', 'CHARTER_OIDC_SECRET', 'charter_require_auth'])
+def test_a_misspelt_setting_is_an_error_not_silently_ignored(name):
+    with pytest.raises(ConfigError, match=name):
+        read({**FULL, name: '1'})
+    with pytest.raises(ConfigError, match=name):
+        read({name: '1'})
+
+
+@pytest.mark.parametrize('name', ['CHARTER_SECRET_KEY', 'CHARTER_ALLOWED_EMAILS'])
+def test_hosted_settings_without_the_switch_are_an_error_not_an_open_server(name):
+    with pytest.raises(ConfigError, match='CHARTER_REQUIRE_AUTH'):
+        read({name: 'x' * 40})
+    assert read({name: '  '}) is None
+
+
+@pytest.mark.parametrize('key', ['a', 'short', 'k' * 31])
+def test_a_short_secret_key_is_refused(key):
+    with pytest.raises(ConfigError, match='openssl rand -hex 32'):
+        read({**FULL, 'CHARTER_SECRET_KEY': key})
+    assert read({**FULL, 'CHARTER_SECRET_KEY': 'k' * 32}) is not None
 
 
 def test_missing_settings_are_named():

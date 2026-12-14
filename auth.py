@@ -20,24 +20,43 @@ class HostedSettings:
     allowed_emails: frozenset
 
 
+SWITCH_ON = ('1', 'true', 'yes', 'on')
+SWITCH_OFF = ('', '0', 'false', 'no', 'off')
+KNOWN = frozenset(REQUIRED) | {'CHARTER_REQUIRE_AUTH'}
+MIN_KEY_LENGTH = 32
+SESSION_HOURS = 12
+
+
 def hosted_settings_from_env(env: Mapping[str, str], *, meetings_dir) -> HostedSettings | None:
     """The hosted-mode settings, or None when hosted mode is off.
 
     Hosted mode is on only with ``CHARTER_REQUIRE_AUTH``, and then every setting is required: a forgotten variable
-    stops the server instead of leaving it open. Sign-in settings without the switch are an error for the same reason,
-    and hosted mode cannot be combined with the meetings import, which reads one person's OneDrive.
+    stops the server instead of leaving it open. The same goes for anything that could leave it open by accident: a
+    switch value that is not understood, a misspelt setting name, or hosted-mode settings without the switch.
+    Hosted mode cannot be combined with the meetings import, which reads one person's OneDrive.
     """
-    switch = (env.get('CHARTER_REQUIRE_AUTH') or '').strip().lower() in ('1', 'true', 'yes')
+    for name in env:
+        if name.upper().startswith(('CHARTER_REQUIRE', 'CHARTER_OIDC')) and name not in KNOWN:
+            raise ConfigError(f'{name} is not a Charter setting (misspelt?). The hosted-mode settings are: '
+                              + ', '.join(sorted(KNOWN)))
+    raw = (env.get('CHARTER_REQUIRE_AUTH') or '').strip().lower()
+    if raw not in SWITCH_ON + SWITCH_OFF:
+        raise ConfigError(f'CHARTER_REQUIRE_AUTH is {raw!r}, which is not understood. Use 1 to turn hosted mode on, '
+                          'or 0 (or leave it out) to turn it off.')
     values = {name: (env.get(name) or '').strip() for name in REQUIRED}
-    if not switch:
-        if any(values[name] for name in OIDC_SETTINGS):
-            raise ConfigError('Sign-in settings are set but CHARTER_REQUIRE_AUTH is not. Set CHARTER_REQUIRE_AUTH=1 to '
-                              'turn on hosted mode, or remove the CHARTER_OIDC_* settings.')
+    if raw in SWITCH_OFF:
+        present = [name for name in REQUIRED if values[name]]
+        if present:
+            raise ConfigError('Hosted-mode settings are set (' + ', '.join(present) + ') but CHARTER_REQUIRE_AUTH is '
+                              'not. Set CHARTER_REQUIRE_AUTH=1 to turn on hosted mode, or remove them.')
         return None
     emails = frozenset(e.strip().lower() for e in values['CHARTER_ALLOWED_EMAILS'].split(',') if e.strip())
     missing = [name for name in REQUIRED if not values[name] or (name == 'CHARTER_ALLOWED_EMAILS' and not emails)]
     if missing:
         raise ConfigError('Hosted mode (CHARTER_REQUIRE_AUTH) needs these settings too: ' + ', '.join(missing))
+    if len(values['CHARTER_SECRET_KEY']) < MIN_KEY_LENGTH:
+        raise ConfigError(f'CHARTER_SECRET_KEY is too short to sign sessions safely: use at least {MIN_KEY_LENGTH} '
+                          'characters, for example the output of: openssl rand -hex 32')
     if meetings_dir is not None:
         raise ConfigError('Hosted mode cannot be combined with CHARTER_MEETINGS_DIR: the meetings import reads one '
                           "person's OneDrive. Remove CHARTER_MEETINGS_DIR.")
@@ -64,9 +83,16 @@ def identity_from_claims(claims, allowed: frozenset) -> Identity:
     sub, email = claims.get('sub'), claims.get('email')
     if not isinstance(sub, str) or not sub or not isinstance(email, str):
         raise Forbidden(REFUSED)
+    if not email.isascii():                   # look-alike and compatibility characters must never match an ASCII entry
+        raise Forbidden(REFUSED)
     email = email.strip().lower()
     verified = claims.get('email_verified')
-    if email not in allowed or verified is False or (isinstance(verified, str) and verified.strip().lower() == 'false'):
+    # A provider that says nothing about verification is trusted (see docs/hosted.md); one that says anything but
+    # "true" is not.
+    said_true = verified is True or (isinstance(verified, str) and verified.strip().lower() == 'true')
+    if verified is not None and not said_true:
+        raise Forbidden(REFUSED)
+    if email not in allowed:
         raise Forbidden(REFUSED)
     name = claims.get('name')
     shown = name.strip() if isinstance(name, str) and name.strip() else email
@@ -111,7 +137,15 @@ class AuthlibOIDC:
 
     def finish(self) -> Mapping:
         token = self.client.authorize_access_token()
-        claims = dict(token.get('userinfo') or {})
+        claims = token.get('userinfo')                           # the ID token's claims, checked by Authlib
+        if not claims:
+            raise ValueError('The provider returned no ID token, so who signed in cannot be checked.')
+        claims = dict(claims)
         if not claims.get('email'):                              # some providers keep the e-mail out of the ID token
-            claims.update(self.client.userinfo(token=token))
+            extra = self.client.userinfo(token=token)
+            if extra.get('sub') != claims.get('sub'):
+                raise ValueError('The provider\'s user information is for a different person than the ID token.')
+            for key in ('email', 'name', 'email_verified'):       # fill gaps only: never overrule the ID token
+                if key in extra and key not in claims:
+                    claims[key] = extra[key]
         return claims

@@ -1,7 +1,9 @@
 """Signing in with OpenID Connect, and the guard that keeps signed-out visitors out. Hosted mode only."""
+import time
+
 from flask import Blueprint, Response, current_app, g, redirect, render_template, request, session, url_for
 
-from auth import identity_from_claims, safe_next
+from auth import SESSION_HOURS, identity_from_claims, safe_next
 from errors import Forbidden, ServiceUnavailable, Unauthorized, ValidationError
 from workspaces import USER_ID, ensure_workspace
 
@@ -24,8 +26,11 @@ def require_login():
     """
     if request.endpoint in EXEMPT:
         return None
-    uid, email = session.get('uid'), session.get('email')
-    allowed = isinstance(uid, str) and USER_ID.fullmatch(uid) and isinstance(email, str) \
+    uid, email, signed_in = session.get('uid'), session.get('email'), session.get('iat')
+    now = time.time()
+    fresh = isinstance(signed_in, int) and not isinstance(signed_in, bool) and 0 < signed_in <= now + 60 \
+        and now - signed_in <= SESSION_HOURS * 3600                # an absolute limit: activity does not extend it
+    allowed = fresh and isinstance(uid, str) and USER_ID.fullmatch(uid) and isinstance(email, str) \
         and email.strip().lower() in settings().hosted.allowed_emails
     if allowed:
         g.uid = uid
@@ -62,7 +67,7 @@ def callback():
         raise
     target = safe_next(session.get('next'))
     session.clear()
-    session.update(uid=who.uid, email=who.email, name=who.name)
+    session.update(uid=who.uid, email=who.email, name=who.name, iat=int(time.time()))
     session.permanent = True
     ensure_workspace(settings().data_dir, who.uid, who.email, who.name)
     return redirect(target)
