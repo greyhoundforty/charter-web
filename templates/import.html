@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% block title %}Import projects{% endblock %}{% block crumb %}<a href="/">Projects</a> / Import{% endblock %}
+{% block content %}<h1>Import projects</h1>
+<section class="panel editor">
+  <p>Bring projects across from <strong>Charter for macOS</strong>. In that app, open <strong>Export Projects</strong>, choose <strong>JSON</strong>, click <strong>Export…</strong>, and pick the file here.</p>
+  <p class="hint">You will see what is in the file before anything is created. Links, tags, notes and tasks come across, and meetings become tasks on their dates. Anything with no place here (stage, deal value, contacts and so on) goes into one note per project. Documents are not part of the export.</p>
+  {% if error %}<p role="alert" class="alert">{{error}}</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" class="inline">
+    <input type="file" name="file" accept=".json,application/json" aria-label="Export file" required>
+    <button class="button">Preview the import</button>
+  </form>
+</section>
+{% endblock %}

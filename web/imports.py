@@ -2,8 +2,10 @@
 import logging
 from time import time
 
-from errors import DomainError
-from importer import DETAILS_TITLE, MAX_ITEMS, ImportedProject, Result  # noqa: F401
+from flask import Blueprint, redirect, render_template, request, url_for
+
+from errors import DomainError, NotFound, ValidationError
+from importer import DETAILS_TITLE, ImportedProject, Result, Stage, load, map_project
 from storage import read_json
 from web.common import issue_syncer, issue_tracker, note_repo, project_paths, root
 from web.projects import NAME_LIMIT, create_project
@@ -11,6 +13,9 @@ from web.tags import remember_tags
 from workspace import delete_project
 
 log = logging.getLogger('charter.import')
+BATCH = 20            # projects imported per confirmation, so one request stays well inside the server's time limit
+
+bp = Blueprint('imports', __name__)
 
 
 def existing_names():
@@ -69,3 +74,71 @@ def import_project(item: ImportedProject, existing: set) -> Result:
                 log.exception('Could not remove the half-made project %s', pid)
         message = exc.message if isinstance(exc, DomainError) and exc.message else 'The project could not be created.'
         return Result(item.index, name, None, warnings=list(item.warnings), error=message)
+
+
+def staged(token):
+    """The staged export's mapped projects and the indexes already imported. A missing or unreadable one is a 404."""
+    data, done = Stage(root()).load(token)
+    try:
+        bundle = load(data)
+    except ValidationError:
+        raise NotFound() from None
+    return [map_project(raw, i, bundle.exported) for i, raw in enumerate(bundle.projects)], done
+
+
+def choose(form, items, done):
+    """The indexes ticked in the form that can still be imported, in order and without repeats."""
+    chosen = []
+    for value in form.getlist('project'):
+        if value.isdigit() and int(value) < len(items) and int(value) not in chosen:
+            index = int(value)
+            if index not in done and not items[index].problems:
+                chosen.append(index)
+    return chosen
+
+
+@bp.route('/import', methods=['GET', 'POST'])
+def start():
+    stage = Stage(root())
+    error = None
+    if request.method == 'POST':
+        upload = request.files.get('file')
+        try:
+            if upload is None or not upload.filename:
+                raise ValidationError('Choose the export file first.')
+            data = upload.read()
+            load(data)                                        # refuse a file that is not an export before keeping it
+            return redirect(url_for('imports.preview', token=stage.save(data)))
+        except ValidationError as exc:
+            error = exc.message
+    else:
+        stage.sweep()
+    return render_template('import.html', error=error), 400 if error else 200
+
+
+@bp.get('/import/<hex32:token>')
+def preview(token):
+    items, done = staged(token)
+    existing = existing_names()
+    rows = [dict(item=item, imported=item.index in done, duplicate=item.name.casefold() in existing and bool(item.name))
+            for item in items]
+    return render_template('import_preview.html', token=token, rows=rows, batch=BATCH)
+
+
+@bp.post('/import/<hex32:token>')
+def run(token):
+    items, done = staged(token)
+    chosen = choose(request.form, items, done)
+    if not chosen:
+        return redirect(url_for('imports.preview', token=token))
+    now, waiting = chosen[:BATCH], chosen[BATCH:]
+    existing = existing_names()
+    results = [import_project(items[i], existing) for i in now]
+    stage = Stage(root())
+    stage.mark_done(token, [r.index for r in results if r.pid])
+    done = set(done) | {r.index for r in results if r.pid}
+    remaining = [i.index for i in items if not i.problems and i.index not in done]
+    if not remaining:
+        stage.delete(token)
+    return render_template('import_result.html', token=token, results=results, waiting=waiting, remaining=remaining,
+                           batch=BATCH, failed=sum(1 for r in results if r.error))

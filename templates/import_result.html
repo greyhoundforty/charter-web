@@ -1,0 +1,15 @@
+{% extends 'base.html' %}{% block title %}Import result{% endblock %}{% block crumb %}<a href="/">Projects</a> / <a href="{{url_for('imports.start')}}">Import</a> / Result{% endblock %}
+{% block content %}<h1>Import {{'finished' if not failed else 'finished with problems'}}</h1>
+<p>{{results|length - failed}} of {{results|length}} project{{'' if results|length==1 else 's'}} created.</p>
+{% for r in results %}<section class="panel importresult">
+  {% if r.pid %}<h2><a href="{{url_for('projects.show',pid=r.pid)}}">{{r.name}}</a></h2><p>{{r.notes}} notes · {{r.tasks}} tasks</p>
+  {% else %}<h2>{{r.name}}</h2><p role="alert" class="alert">Not imported: {{r.error}}</p>{% endif %}
+  {% if r.warnings %}<details><summary>{{r.warnings|length}} warning{{'' if r.warnings|length==1 else 's'}}</summary><ul>{% for w in r.warnings %}<li>{{w}}</li>{% endfor %}</ul></details>{% endif %}
+</section>{% endfor %}
+{% if waiting %}<form method="post" action="{{url_for('imports.run',token=token)}}" class="panel">
+  <p>{{waiting|length}} more selected project{{'' if waiting|length==1 else 's'}} {{'is' if waiting|length==1 else 'are'}} waiting.</p>
+  {% for i in waiting %}<input type="hidden" name="project" value="{{i}}">{% endfor %}
+  <button class="button">Import the next {{[waiting|length, batch]|min}}</button></form>
+{% elif remaining %}<p>{{remaining|length}} project{{'' if remaining|length==1 else 's'}} from the file {{'was' if remaining|length==1 else 'were'}} not imported. <a href="{{url_for('imports.preview',token=token)}}">Back to the preview</a></p>{% endif %}
+<p><a href="/">Back to the projects</a></p>
+{% endblock %}

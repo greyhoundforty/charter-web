@@ -8,7 +8,7 @@ from werkzeug.exceptions import HTTPException, default_exceptions
 from engagements import local_day
 from errors import DomainError, Forbidden
 from storage import display_time
-from web import docs, issues, meetings, notes, projects, tags
+from web import docs, imports, issues, meetings, notes, projects, tags
 from web.common import quick_links
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
@@ -86,7 +86,7 @@ def preload_templates(app):
 
 
 def register(app):
-    for module in (projects, tags, notes, docs, issues, meetings):
+    for module in (projects, tags, notes, docs, issues, meetings, imports):
         app.register_blueprint(module.bp)
     app.before_request(check_host)
     app.before_request(check_origin)
