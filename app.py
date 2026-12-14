@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from flask import Flask
 
 import web
+from auth import HostedSettings, hosted_settings_from_env
 from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from ids import register as register_converters
 from meetings import MeetingImporter, MeetingStore
@@ -26,14 +27,16 @@ class Settings:
     preload_templates: bool = False  # so does this: see web.preload_templates
     allowed_hosts: tuple = LOCAL_HOSTS
     meetings_dir: Path | None = None  # where the Power Automate flow writes the daily meetings files
+    hosted: HostedSettings | None = None  # sign-in and a private workspace per person; None for single-user use
 
     @classmethod
     def from_env(cls, **overrides):
         extra = tuple(h.strip().lower() for h in os.getenv('CHARTER_ALLOWED_HOSTS', '').split(',') if h.strip())
         meetings = os.getenv('CHARTER_MEETINGS_DIR', '').strip()
+        meetings_dir = Path(meetings).expanduser().resolve() if meetings else None
         settings = dict(data_dir=Path(os.getenv('CHARTER_DATA', 'data')).resolve(),
-                        allowed_hosts=LOCAL_HOSTS + extra,
-                        meetings_dir=Path(meetings).expanduser().resolve() if meetings else None)
+                        allowed_hosts=LOCAL_HOSTS + extra, meetings_dir=meetings_dir,
+                        hosted=hosted_settings_from_env(os.environ, meetings_dir=meetings_dir))
         return cls(**{**settings, **overrides})
 
 

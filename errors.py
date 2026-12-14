@@ -35,3 +35,7 @@ class StorageError(DomainError):
     """The data directory could not be changed as requested."""
 
     status = 500
+
+
+class ConfigError(Exception):
+    """The server was started with missing or conflicting settings. Not a web error: it stops startup."""

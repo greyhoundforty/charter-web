@@ -1,6 +1,7 @@
 *
 !requirements.txt
 !app.py
+!auth.py
 !beads.py
 !engagements.py
 !wsgi.py
