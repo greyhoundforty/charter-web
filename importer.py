@@ -5,10 +5,16 @@
 - Stage: keep an uploaded file on disk between the preview and the confirmation.
 """
 import json
+import os
+import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
-from errors import ValidationError
+from errors import NotFound, ValidationError
 from meetings import plain_markdown
 from notes import TITLE_LIMIT
 from urls import http_url
@@ -21,6 +27,8 @@ TASK_TITLE_LIMIT = 200
 DESCRIPTION_LIMIT = 5000
 NOTE_LIMIT = 200_000
 DETAILS_TITLE = 'Imported from Charter for macOS'
+TOKEN = re.compile(r'[0-9a-f]{32}')
+STAGE_MAX_AGE = 24 * 3600     # seconds a staged upload is kept
 EARLIEST, LATEST = datetime(1970, 1, 1, tzinfo=timezone.utc), datetime(2100, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
 LINK_LABELS = (('iscOpportunityLink', 'IBM Sales Cloud'), ('gtmNavAccountLink', 'GTM Navigator'),
                ('oneDriveFolderLink', 'OneDrive folder'))
@@ -318,3 +326,83 @@ def map_project(raw: dict, index: int, exported: str) -> ImportedProject:
     except Exception as exc:        # a malformed project must never stop the preview of the others
         mapper.out.problems.append(f'The project could not be read: {type(exc).__name__}.')
         return mapper.out
+
+
+class Stage:
+    """Uploaded export files kept on disk between the preview and the confirmation, found by a random token.
+
+    Files live in ``<root>/.imports/``, private to the user, and are forgotten after 24 hours.
+    """
+
+    def __init__(self, root: Path):
+        self.folder = Path(root) / '.imports'
+
+    def _file(self, token, suffix='.json'):
+        if not isinstance(token, str) or TOKEN.fullmatch(token) is None:
+            raise NotFound()
+        return self.folder / f'{token}{suffix}'
+
+    def _write(self, path, data: bytes):
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self.folder, prefix='.tmp-', delete=False) as temp:
+            temp.write(data)
+        os.chmod(temp.name, 0o600)
+        os.replace(temp.name, path)
+
+    def save(self, data: bytes) -> str:
+        token = uuid4().hex
+        self._write(self._file(token), data)
+        return token
+
+    def load(self, token) -> tuple[bytes, list]:
+        """The staged file and the indexes already imported from it. Unknown, malformed or expired is NotFound."""
+        path = self._file(token)
+        try:
+            if time.time() - path.stat().st_mtime > STAGE_MAX_AGE:
+                self.delete(token)
+                raise NotFound()
+            data = path.read_bytes()
+        except FileNotFoundError:
+            raise NotFound() from None
+        try:
+            done = json.loads(self._file(token, '.done').read_text())
+        except (FileNotFoundError, ValueError):
+            done = []
+        return data, sorted({i for i in done if isinstance(i, int)}) if isinstance(done, list) else []
+
+    def mark_done(self, token, indexes) -> None:
+        _, done = self.load(token)
+        self._write(self._file(token, '.done'), json.dumps(sorted(set(done) | set(indexes))).encode())
+
+    def delete(self, token) -> None:
+        try:
+            for suffix in ('.json', '.done'):
+                self._file(token, suffix).unlink(missing_ok=True)
+        except NotFound:
+            pass
+
+    def sweep(self, now=None) -> int:
+        """Remove staged files older than 24 hours. Returns how many uploads were removed."""
+        now = time.time() if now is None else now
+        removed = set()
+        if self.folder.is_dir():
+            for path in self.folder.iterdir():
+                token = path.name.split('.')[0]
+                if TOKEN.fullmatch(token) and now - path.stat().st_mtime > STAGE_MAX_AGE:
+                    removed.add(token)
+        for token in removed:
+            self.delete(token)
+        return len(removed)
+
+
+@dataclass
+class Result:
+    """What happened to one project when it was imported."""
+
+    index: int
+    name: str
+    pid: str | None = None
+    notes: int = 0
+    tasks: int = 0
+    warnings: list = field(default_factory=list)
+    error: str | None = None

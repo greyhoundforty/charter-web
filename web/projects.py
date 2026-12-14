@@ -28,6 +28,8 @@ from web.common import (
 from web.tags import docs_search, selected_tags, tag_directory, tag_doc, tag_name
 from workspace import delete_project, project_stats
 
+NAME_LIMIT = 120
+
 bp = Blueprint('projects', __name__)
 ACCENT_COUNT = 8                   # the colours themselves are the .accent-0 to .accent-7 rules in static/style.css
 LINK_TEMPLATE = Path(__file__).resolve().parents[1] / 'seed/links.json'
