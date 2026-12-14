@@ -96,6 +96,17 @@ Dates are calendar days in the server's time zone, the same zone `bd` uses to re
 
 Optionally, a Power Automate flow can write your day's meetings to a OneDrive folder, and Charter shows them in an **Inbox** where you assign each one to a project. Assigned meetings appear on the project's calendar, and you can turn one into a task or a note. Set `CHARTER_MEETINGS_DIR` to turn it on. [Setting up the flow](docs/meetings-flow.md) covers the flow, the file format and Docker.
 
+### Importing from Charter for macOS
+
+If you used the Charter app for macOS, **Import** on the Projects page brings its projects across. In the Mac app, open **Export Projects**, choose **JSON** and click **Export…**; then pick that file on the import page. You get a preview before anything is created, with a checkbox for each project.
+
+- **What comes across:** names, tags, the ISC, GTM and OneDrive links (as quick links), notes with their original dates, and tasks with their created and completed dates. Meetings become tasks on their dates, so they show on the Engagements calendar.
+- **What goes in one note:** anything with no place here (stage, deal value, target close date, contacts, checkpoints, playbooks, cancelled meetings) is written into a note called "Imported from Charter for macOS", so nothing is lost.
+- **Not included:** documents (the export has none) and task due dates (the Mac app's export does not write them).
+- **Duplicates:** a name that already exists starts unticked; if you import it anyway it is named "(imported)". Importing the same file twice never overwrites anything.
+- **Batches:** each project takes about six seconds, so up to 10 are imported per click. If you ticked more, the result page offers the next batch.
+- **Problems:** anything skipped or changed (an unusable link, a date that could not be read) is listed as a warning on the preview and the result. A project that fails part way is removed and reported, and the others carry on.
+
 ### Quick links in the sidebar
 
 To pin addresses you use all the time (an intranet, a knowledge base, a docs site) under the sidebar, put them in `quick-links.json` in the data folder:

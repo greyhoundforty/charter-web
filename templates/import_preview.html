@@ -3,12 +3,12 @@
 <p class="hint">Tick the projects to create. A project whose name already exists starts unticked; if you import it anyway it is named “(imported)”. At most {{batch}} projects are imported at a time.</p>
 <form method="post">
 <div class="tablewrap"><table class="importtable">
-  <thead><tr><th scope="col"><span class="sr-only">Import</span></th><th scope="col">Project</th><th scope="col">What it holds</th><th scope="col">Notes</th></tr></thead>
+  <thead><tr><th scope="col"><span class="sr-only">Import</span></th><th scope="col">Project</th><th scope="col">What it holds</th><th scope="col">Warnings</th></tr></thead>
   <tbody>{% for r in rows %}{% set it = r.item %}<tr>
     <td><input type="checkbox" name="project" value="{{it.index}}" aria-label="Import {{it.name or 'this project'}}"{% if it.problems or r.imported %} disabled{% elif not r.duplicate %} checked{% endif %}></td>
     <td><strong>{{it.name or 'Unnamed project'}}</strong>
       {% if r.imported %}<span class="badge">Imported</span>{% elif r.duplicate %}<span class="badge">Already exists</span>{% endif %}</td>
-    <td>{{it.counts.notes}} notes · {{it.counts.tasks}} tasks · {{it.counts.meetings}} meetings{% if it.tags %} · {{it.tags|length}} tags{% endif %}</td>
+    <td>{{it.counts.notes}} note{{'' if it.counts.notes==1 else 's'}} · {{it.counts.tasks}} task{{'' if it.counts.tasks==1 else 's'}} · {{it.counts.meetings}} meeting{{'' if it.counts.meetings==1 else 's'}}{% if it.tags %} · {{it.tags|length}} tag{{'' if it.tags|length==1 else 's'}}{% endif %}</td>
     <td>{% for p in it.problems %}<p class="alert">{{p}}</p>{% endfor %}{% if it.warnings %}<details><summary>{{it.warnings|length}} warning{{'' if it.warnings|length==1 else 's'}}</summary><ul>{% for w in it.warnings %}<li>{{w}}</li>{% endfor %}</ul></details>{% endif %}</td>
   </tr>{% else %}<tr><td colspan="4">The file has no projects.</td></tr>{% endfor %}</tbody>
 </table></div>

@@ -13,7 +13,7 @@ from web.tags import remember_tags
 from workspace import delete_project
 
 log = logging.getLogger('charter.import')
-BATCH = 20            # projects imported per confirmation, so one request stays well inside the server's time limit
+BATCH = 10            # about 6 seconds a project with real Beads, so one request stays well inside the 120-second limit
 
 bp = Blueprint('imports', __name__)
 

@@ -126,15 +126,18 @@ def test_nothing_selected_goes_back_to_the_preview(web):
     assert names(web) == []
 
 
-def test_batches_of_twenty_then_the_rest_and_the_file_is_deleted(web, app):
-    location = stage(web, *[project(f'P{n:02d}') for n in range(25)])
-    every = [str(n) for n in range(25)]
+def test_batches_then_the_rest_and_the_file_is_deleted(web, app):
+    total = 2 * BATCH + 5
+    location = stage(web, *[project(f'P{n:02d}') for n in range(total)])
+    every = [str(n) for n in range(total)]
     first = web.post(location, data={'project': every}).get_data(as_text=True)
-    assert len(names(web)) == BATCH == 20
-    assert '5 more selected projects are waiting' in first and 'Import the next 5' in first
+    assert len(names(web)) == BATCH == 10
+    assert f'{BATCH + 5} more selected projects are waiting' in first and f'Import the next {BATCH}' in first
     assert len(staged_files(app)) == 2                                       # the file and its progress record
     second = web.post(location, data={'project': every}).get_data(as_text=True)
-    assert len(names(web)) == 25 and '5 of 5 projects created' in second and 'waiting' not in second
+    assert len(names(web)) == 2 * BATCH and '5 more selected projects are waiting' in second
+    third = web.post(location, data={'project': every}).get_data(as_text=True)
+    assert len(names(web)) == total and '5 of 5 projects created' in third and 'waiting' not in third
     assert staged_files(app) == []
     assert web.get(location).status_code == 404
 

@@ -2,7 +2,7 @@
 {% block content %}<h1>Import {{'finished' if not failed else 'finished with problems'}}</h1>
 <p>{{results|length - failed}} of {{results|length}} project{{'' if results|length==1 else 's'}} created.</p>
 {% for r in results %}<section class="panel importresult">
-  {% if r.pid %}<h2><a href="{{url_for('projects.show',pid=r.pid)}}">{{r.name}}</a></h2><p>{{r.notes}} notes · {{r.tasks}} tasks</p>
+  {% if r.pid %}<h2><a href="{{url_for('projects.show',pid=r.pid)}}">{{r.name}}</a></h2><p>{{r.notes}} note{{'' if r.notes==1 else 's'}} · {{r.tasks}} task{{'' if r.tasks==1 else 's'}}</p>
   {% else %}<h2>{{r.name}}</h2><p role="alert" class="alert">Not imported: {{r.error}}</p>{% endif %}
   {% if r.warnings %}<details><summary>{{r.warnings|length}} warning{{'' if r.warnings|length==1 else 's'}}</summary><ul>{% for w in r.warnings %}<li>{{w}}</li>{% endfor %}</ul></details>{% endif %}
 </section>{% endfor %}
