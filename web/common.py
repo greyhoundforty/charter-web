@@ -1,11 +1,11 @@
 """Helpers shared by the blueprints: form parsing, project lookup, and access to the app's services."""
-from urllib.parse import urlsplit
 
 from flask import current_app, request
 
 from errors import NotFound, ValidationError
 from ids import is_slug
 from storage import read_json
+from urls import http_url
 
 
 def root():
@@ -33,17 +33,6 @@ def project_dir(pid):
 
 def summary(path):
     return dict(id=path.name, **read_json(path / 'project.json'), links=read_json(path / 'links.json'))
-
-
-def http_url(value, label):
-    try:
-        parsed = urlsplit(value)
-        valid = parsed.scheme in ('http', 'https') and parsed.hostname
-    except ValueError:
-        valid = False
-    if not valid or any(c.isspace() or ord(c) < 32 or c == chr(92) for c in value):
-        raise ValidationError(f'Enter a full HTTP or HTTPS address for {label}.')
-    return value
 
 
 def issue_tracker():

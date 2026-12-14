@@ -6,8 +6,10 @@
 !wsgi.py
 !errors.py
 !storage.py
+!urls.py
 !workspace.py
 !ids.py
+!importer.py
 !meetings.py
 !notes.py
 !static/
