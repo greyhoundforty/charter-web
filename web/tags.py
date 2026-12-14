@@ -29,16 +29,22 @@ def docs_search(name):
     return 'https://cloud.ibm.com/docs/search?' + urlencode({'q': name})
 
 
+def remember_tags(names):
+    """Add tags the directory does not know yet, each with the usual documentation-search address."""
+    names = list(names)
+    if names:
+        with tag_doc().edit() as directory:
+            for name in names:
+                directory.setdefault(name, docs_search(name))
+
+
 def selected_tags():
     """Tag names chosen in the current form; unknown ones are added to the directory."""
     names = [tag_name(n) for n in request.form.getlist('tag')]
     if request.form.get('new_tag', '').strip():
         names.append(tag_name(request.form['new_tag']))
     names = sorted(set(names))
-    if names:
-        with tag_doc().edit() as directory:
-            for name in names:
-                directory.setdefault(name, docs_search(name))
+    remember_tags(names)
     return names
 
 

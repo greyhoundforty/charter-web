@@ -103,9 +103,11 @@ def test_counts_separate_tasks_from_meetings():
 
 def test_details_note_lists_the_deal_fields_and_contacts():
     text = mapped().details
-    for expected in ('Stage:** Refine', 'Account:** Acme Corp', 'Opportunity ID:** OPP-1001',
-                     'Proof of concept:** yes', 'Starred:** yes', '$125,000', '2027-03-31', 'Sam Rivera', 'CTO',
-                     'sam@acme.example.org', 'Discovery done', 'Proposal delivered', 'vmware-exit', 'inventory, bom', '2026-12-14'):
+    expected_parts = ('Stage:** Refine', 'Account:** Acme Corp', 'Opportunity ID:** OPP-1001',
+                      'Proof of concept:** yes',
+                      'Starred:** yes', '$125,000', '2027-03-31', 'Sam Rivera', 'CTO', 'sam@acme.example.org',
+                      'Discovery done', 'Proposal delivered', 'vmware-exit', 'inventory, bom', '2026-12-14')
+    for expected in expected_parts:
         assert expected in text, expected
     assert 'Client wants out' not in text                                   # the intake text is not copied
 

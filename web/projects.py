@@ -71,7 +71,7 @@ def index():
                            directory=tag_directory(), accents=colours)
 
 
-def create_project(name, tags=lambda: [], links_from_request=False):
+def create_project(name, tags=lambda: [], links_from_request=False, links=None):
     """Create a project folder with its Beads tracker, and return its id.
 
     The folder is built under a hidden scratch name and renamed into place at the end, so a failure part way
@@ -89,6 +89,9 @@ def create_project(name, tags=lambda: [], links_from_request=False):
         shutil.copyfile(LINK_TEMPLATE, path / 'links.json')
         if links_from_request:
             links_from_form(JsonDoc(path / 'links.json'))
+        if links:
+            with JsonDoc(path / 'links.json').edit() as doc:
+                doc.update(links)
         issue_tracker().init(path)
         JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=tags()))
         issue_snapshots().save(path, [])

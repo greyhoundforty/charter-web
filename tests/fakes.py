@@ -29,6 +29,11 @@ class FakeTracker:
         self.issues.append(issue)
         return issue
 
+    def import_issues(self, project, rows):
+        self._check('import_issues')
+        for row in rows:
+            self.issues.append(dict(row, id=f'task-{len(self.issues) + 1}'))
+
     def set_due(self, project, issue_id, due):
         self._check('set_due')
         issue = next(i for i in self.issues if i['id'] == issue_id)

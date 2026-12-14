@@ -94,9 +94,10 @@ class NoteRepo:
                 notes.append(unreadable_placeholder(file))
         return sorted(notes, key=sort_stamp, reverse=True)
 
-    def create(self, project, title, body):
+    def create(self, project, title, body, created=None):
+        """Add a note. ``created`` (an ISO timestamp) keeps an imported note's original date."""
         title = clean_title(title)
-        stamp = now()
+        stamp = created or now()
         nid = uuid4().hex
         meta = dict(title=title, created=stamp, updated=stamp)
         with lock(project):

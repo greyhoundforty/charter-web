@@ -44,10 +44,10 @@ class BeadsCLI:
         self.timeout = timeout
         self.log = logger
 
-    def run(self, project, *args):
+    def run(self, project, *args, stdin=None):
         tasks = project / 'tasks'
         result = subprocess.run([self.binary, *args], cwd=tasks, capture_output=True, text=True,
-                                timeout=self.timeout,
+                                timeout=self.timeout, input=stdin,
                                 env={**os.environ, 'BEADS_DIR': str(tasks / '.beads'),
                                      'GIT_CEILING_DIRECTORIES': str(tasks.parent)})
         if result.returncode:
@@ -58,6 +58,10 @@ class BeadsCLI:
     def init(self, project):
         configure_tracker(project / 'tasks')
         self.run(project, 'init', '--quiet', '--non-interactive', '--skip-hooks', '--skip-agents', '-p', 'task')
+
+    def import_issues(self, project, rows):
+        """Add tasks from rows (dicts in ``bd``'s JSONL shape). Their created, closed and due dates are kept."""
+        self.run(project, 'import', '-', stdin=''.join(json.dumps(row) + '\n' for row in rows))
 
     def list_all(self, project):
         return json.loads(self.run(project, 'list', '--all', '--limit', '0', '--json')) or []
