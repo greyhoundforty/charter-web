@@ -14,8 +14,9 @@ from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from ids import register as register_converters
 from meetings import MeetingImporter, MeetingStore
 from notes import NoteRepo
-from web.common import project_paths
+from web.common import all_project_paths
 from workspace import sweep_deleted, sweep_onboarding
+from workspaces import workspace_roots
 
 LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 
@@ -52,8 +53,9 @@ def configure_trackers(data_dir):
 def create_app(settings=None, tracker=None, oidc=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    sweep_deleted(settings.data_dir)
-    sweep_onboarding(settings.data_dir)
+    for folder in workspace_roots(settings.data_dir, settings.hosted is not None):
+        sweep_deleted(folder)
+        sweep_onboarding(folder)
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings
@@ -64,7 +66,8 @@ def create_app(settings=None, tracker=None, oidc=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)       # we only listen behind a proxy
         oidc = oidc or AuthlibOIDC(app, settings.hosted)
     cli = tracker or BeadsCLI(logger=app.logger)
-    syncer = IssueSyncer(cli, IssueSnapshots(), lambda: project_paths(settings.data_dir),
+    hosted = settings.hosted is not None
+    syncer = IssueSyncer(cli, IssueSnapshots(), lambda: all_project_paths(settings.data_dir, hosted),
                          interval=settings.sync_seconds, logger=app.logger)
     store = importer = None
     if settings.meetings_dir:
@@ -81,7 +84,8 @@ def create_app(settings=None, tracker=None, oidc=None):
     @app.cli.command('configure-trackers')
     def configure_trackers_command():
         """Set up project-local Git roles for existing Beads trackers."""
-        configure_trackers(settings.data_dir)
+        for folder in workspace_roots(settings.data_dir, settings.hosted is not None):
+            configure_trackers(folder)
 
     if settings.background_sync:
         syncer.start()  # one thread per process; sync() re-checks freshness under a per-project lock

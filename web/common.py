@@ -6,7 +6,7 @@ from errors import NotFound, ValidationError
 from ids import is_slug
 from storage import read_json
 from urls import http_url
-from workspaces import workspace_dir
+from workspaces import workspace_dir, workspace_roots
 
 
 def root():
@@ -33,6 +33,11 @@ def field(key, limit):
 def project_paths(data_dir):
     return [p for p in data_dir.iterdir() if not p.name.startswith('.') and not p.is_symlink()
             and (p / 'project.json').is_file()]
+
+
+def all_project_paths(data_dir, hosted):
+    """Every project folder the server looks after: the data folder's, or in hosted mode every person's."""
+    return [path for folder in workspace_roots(data_dir, hosted) for path in project_paths(folder)]
 
 
 def project_dir(pid):
