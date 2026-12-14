@@ -121,6 +121,10 @@ To pin addresses you use all the time (an intranet, a knowledge base, a docs sit
 
 They open in a new tab, in the order listed, up to 20. Only `http` and `https` addresses are used, and a missing or damaged file just means no links. The file is yours: it stays out of the repository.
 
+### Hosted mode for a few colleagues
+
+Charter can also run on a server for several people, each signed in and each with their own private projects, notes, tasks and documents. It is off unless you set it up, and it needs HTTPS in front. See [Hosted mode](docs/hosted.md).
+
 ### Deleting a project
 
 Open the project and choose the trash can icon at the top right. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
@@ -156,6 +160,7 @@ Do not run a container and a native process on the same data directory at the sa
 | `CHARTER_TZ` | Compose | `UTC` | Time zone for calendar dates |
 | `TZ` | native | your machine's | Time zone for calendar dates |
 | `CHARTER_MEETINGS_DIR` | native, Docker | off | Folder that holds the daily `meetings-*.json` files. In Docker it is the path inside the container, `/meetings` with the override in [the flow guide](docs/meetings-flow.md#docker) |
+| `CHARTER_REQUIRE_AUTH`, `CHARTER_OIDC_DISCOVERY_URL`, `CHARTER_OIDC_CLIENT_ID`, `CHARTER_OIDC_CLIENT_SECRET`, `CHARTER_SECRET_KEY`, `CHARTER_ALLOWED_EMAILS` | both | off | Hosted mode: sign-in through an OpenID Connect provider such as IBM Cloud App ID, and a private workspace per person. All are required together. See [Hosted mode](docs/hosted.md) |
 | `CHARTER_ALLOWED_HOSTS` | both | none | Extra host names Charter will answer to, comma separated. See [Security](#security) |
 
 ## Security

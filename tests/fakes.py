@@ -57,9 +57,12 @@ class FakeOIDC:
         self.claims = claims
         self.redirect_uri = None
         self.fail = False
+        self.fail_start = False
 
     def start(self, redirect_uri):
         from flask import redirect
+        if self.fail_start:
+            raise ConnectionError('the provider cannot be reached')
         self.redirect_uri = redirect_uri
         return redirect('/auth/callback?code=ok')
 

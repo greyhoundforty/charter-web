@@ -2,7 +2,7 @@
 from flask import Blueprint, Response, current_app, g, redirect, render_template, request, session, url_for
 
 from auth import identity_from_claims, safe_next
-from errors import Forbidden, Unauthorized, ValidationError
+from errors import Forbidden, ServiceUnavailable, Unauthorized, ValidationError
 from workspaces import USER_ID, ensure_workspace
 
 bp = Blueprint('auth', __name__)
@@ -40,7 +40,11 @@ def require_login():
 @bp.get('/login')
 def login():
     session['next'] = safe_next(request.args.get('next'))
-    return current_app.extensions['charter'].oidc.start(url_for('auth.callback', _external=True))
+    try:
+        return current_app.extensions['charter'].oidc.start(url_for('auth.callback', _external=True))
+    except Exception:
+        current_app.logger.warning('The sign-in provider could not be reached', exc_info=True)
+        raise ServiceUnavailable('The sign-in service could not be reached. Please try again in a moment.') from None
 
 
 @bp.get('/auth/callback')

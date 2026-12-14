@@ -122,6 +122,13 @@ def test_a_provider_failure_signs_nobody_in(web, oidc):
     assert response.status_code in (400, 403) and web.get('/').status_code == 302
 
 
+def test_a_provider_that_cannot_be_reached_gives_a_clear_page(web, oidc):
+    oidc.fail_start = True
+    response = web.get('/login')
+    assert response.status_code == 503 and 'sign-in service' in response.get_data(as_text=True)
+    assert web.get('/').status_code == 302
+
+
 @pytest.mark.parametrize('target', ['//evil.example', 'https://evil.example', '/\\evil', '///evil', 'javascript:x'])
 def test_off_site_next_is_ignored(web, target):
     web.get('/login?next=' + target)

@@ -31,6 +31,12 @@ class Conflict(DomainError):
     status = 409
 
 
+class ServiceUnavailable(DomainError):
+    """Something this request depends on, such as the sign-in provider, could not be reached."""
+
+    status = 503
+
+
 class TrackerUnavailable(DomainError):
     status = 503
 
