@@ -335,7 +335,7 @@ MARKDOWN_SPECIAL = re.compile(r'([\\`*_\[\]<>!()#|~])')
 NOTE_TITLE_ROOM = 200 - len(' (2026-12-14)')
 
 
-def _plain(text):
+def plain_markdown(text):
     """Text for a Markdown line with every Markdown character escaped, so a sender cannot add links or images."""
     return MARKDOWN_SPECIAL.sub(r'\\\1', text)
 
@@ -349,9 +349,9 @@ def note_for(meeting):
     when = meeting['start'][11:16] + ('–' + meeting['end'][11:16] if meeting['end'] else '')
     lines = [f"**When:** {meeting['day']} {when}".rstrip()]
     if meeting['location']:
-        lines.append(f"**Where:** {_plain(meeting['location'])}")
+        lines.append(f"**Where:** {plain_markdown(meeting['location'])}")
     if meeting['attendees']:
-        lines.append('**Attendees:** ' + ', '.join(_plain(a) for a in meeting['attendees']))
+        lines.append('**Attendees:** ' + ', '.join(plain_markdown(a) for a in meeting['attendees']))
     if meeting['body']:
         longest = max((len(run) for run in re.findall('`+', meeting['body'])), default=0)
         fence = '`' * max(3, longest + 1)

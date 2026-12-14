@@ -5,12 +5,25 @@
 - Stage: keep an uploaded file on disk between the preview and the confirmation.
 """
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from errors import ValidationError
+from meetings import plain_markdown
+from notes import TITLE_LIMIT
+from urls import http_url
 
 SUPPORTED_VERSION = '1'
 MAX_PROJECTS = 500
+MAX_ITEMS = 2000             # notes, tasks or meetings in one project
+NAME_LIMIT = 120
+TASK_TITLE_LIMIT = 200
+DESCRIPTION_LIMIT = 5000
+NOTE_LIMIT = 200_000
+DETAILS_TITLE = 'Imported from Charter for macOS'
+EARLIEST, LATEST = datetime(1970, 1, 1, tzinfo=timezone.utc), datetime(2100, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+LINK_LABELS = (('iscOpportunityLink', 'IBM Sales Cloud'), ('gtmNavAccountLink', 'GTM Navigator'),
+               ('oneDriveFolderLink', 'OneDrive folder'))
 
 
 @dataclass(frozen=True)
@@ -44,3 +57,264 @@ def load(data: bytes) -> Bundle:
     exported = doc.get('exportDate')
     return Bundle(exported=exported if isinstance(exported, str) else '',
                   projects=[p for p in projects if isinstance(p, dict)])
+
+
+@dataclass
+class ImportedProject:
+    """One exported project, mapped to what this app stores. ``problems`` make it impossible to import."""
+
+    index: int
+    name: str = ''
+    tags: list = field(default_factory=list)
+    links: dict = field(default_factory=dict)
+    notes: list = field(default_factory=list)        # {'title', 'body', 'created'}
+    tasks: list = field(default_factory=list)        # Beads JSONL rows: tasks first, then meetings
+    meetings: int = 0                                # how many of ``tasks`` came from meetings
+    details: str = ''                                # body of the details note, '' for none
+    warnings: list = field(default_factory=list)
+    problems: list = field(default_factory=list)
+
+    @property
+    def counts(self):
+        return dict(notes=len(self.notes), tasks=len(self.tasks) - self.meetings, meetings=self.meetings)
+
+
+def _text(value, limit=None):
+    """A stripped non-empty string, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return (value[:limit] if limit else value) or None
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _when(value):
+    """A timezone-aware UTC datetime from an ISO 8601 string, or None when it is unusable or out of range."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    moment = moment.astimezone(timezone.utc)
+    return moment if EARLIEST <= moment <= LATEST else None
+
+
+def _stamp(moment):
+    return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+class _Mapper:
+    """Builds an ImportedProject, collecting warnings as it goes."""
+
+    def __init__(self, raw, index, exported):
+        self.raw = raw
+        self.out = ImportedProject(index=index)
+        self.exported = _when(exported)
+        self.fallback = self.exported or datetime.now(timezone.utc).replace(microsecond=0)
+        self.cancelled = []
+
+    def warn(self, message):
+        self.out.warnings.append(message)
+
+    def date(self, value, what, required_for=None):
+        """A UTC datetime for ``value``; an unusable one falls back to the export date with a warning."""
+        moment = _when(value)
+        if moment is None:
+            if value not in (None, ''):
+                self.warn(f'{what}: the date {str(value)[:40]!r} could not be used, so the export date was used.')
+            else:
+                self.warn(f'{what}: no date, so the export date was used.')
+            return self.fallback
+        return moment
+
+    def each(self, key, what):
+        """The entries of a list field that are objects; others are skipped with a warning."""
+        items = _list(self.raw.get(key))
+        if len(items) > MAX_ITEMS:
+            self.out.problems.append(f'The project has {len(items)} {what}; the limit is {MAX_ITEMS}.')
+            return []
+        usable = []
+        for entry in items:
+            if isinstance(entry, dict):
+                usable.append(entry)
+            else:
+                self.warn(f'An entry in {what} was skipped because it is not an object.')
+        return usable
+
+    def run(self):
+        out, raw = self.out, self.raw
+        name = _text(raw.get('name'))
+        if name is None:
+            out.problems.append('The project has no name.')
+            return out
+        if len(name) > NAME_LIMIT:
+            self.warn(f'The name was cut to {NAME_LIMIT} characters.')
+        out.name = name[:NAME_LIMIT].rstrip()
+        self.tags()
+        self.links()
+        self.notes()
+        self.tasks()
+        self.meetings()
+        out.details = self.details()
+        return out
+
+    def tags(self):
+        seen = []
+        for tag in _list(self.raw.get('tags')):
+            name = ' '.join(tag.split()).casefold() if isinstance(tag, str) else ''
+            if not name or len(name) > 64:
+                self.warn(f'A tag was skipped (empty, not text, or longer than 64 characters): {str(tag)[:30]!r}.')
+            elif name not in seen:
+                seen.append(name)
+        self.out.tags = seen
+
+    def links(self):
+        for key, label in LINK_LABELS:
+            value = _text(self.raw.get(key))
+            if value is None:
+                continue
+            try:
+                self.out.links[label] = http_url(value, label)
+            except ValidationError:
+                self.warn(f'The {label} link was skipped because it is not a plain http or https address.')
+
+    def notes(self):
+        for entry in self.each('notes', 'notes'):
+            title, content = _text(entry.get('title')), entry.get('content')
+            content = content if isinstance(content, str) else ''
+            if title is None and not content.strip():
+                continue
+            if len(content) > NOTE_LIMIT:
+                self.warn(f'The note {(title or "Imported note")[:40]!r} was cut to {NOTE_LIMIT:,} characters.')
+                content = content[:NOTE_LIMIT]
+            if title and len(title) > TITLE_LIMIT:
+                self.warn(f'A note title was cut to {TITLE_LIMIT} characters.')
+            created = self.date(entry.get('createdAt'), f'Note {(title or "Imported note")[:40]!r}')
+            self.out.notes.append(dict(title=(title or 'Imported note')[:TITLE_LIMIT], body=content,
+                                       created=created.isoformat(timespec='microseconds')))
+
+    def row(self, title, status, created, description=None, closed=None, due=None):
+        row = dict(title=title[:TASK_TITLE_LIMIT], issue_type='task', priority=2, status=status,
+                   created_at=_stamp(created))
+        if description:
+            row['description'] = description[:DESCRIPTION_LIMIT]
+        if closed:
+            row['closed_at'] = _stamp(closed)
+        if due:
+            row['due_at'] = _stamp(due)
+        return row
+
+    def tasks(self):
+        for entry in self.each('tasks', 'tasks'):
+            title = _text(entry.get('title'))
+            if title is None:
+                self.warn('A task without a title was skipped.')
+                continue
+            if len(title) > TASK_TITLE_LIMIT:
+                self.warn(f'The task {title[:40]!r} was cut to {TASK_TITLE_LIMIT} characters.')
+            created = self.date(entry.get('createdAt'), f'Task {title[:40]!r}')
+            section = _text(entry.get('sectionName'), DESCRIPTION_LIMIT * 2)
+            description = f'Section: {section}' if section else None
+            if description and len(description) > DESCRIPTION_LIMIT:
+                self.warn(f'The description of task {title[:40]!r} was cut to {DESCRIPTION_LIMIT} characters.')
+            done = entry.get('isCompleted') is True
+            closed = (_when(entry.get('completedAt')) or created) if done else None
+            self.out.tasks.append(self.row(title, 'closed' if done else 'open', created, description, closed,
+                                           _when(entry.get('dueDate'))))
+
+    def meetings(self):
+        for entry in self.each('engagements', 'meetings'):
+            status = (_text(entry.get('status')) or 'held').lower()
+            when = _when(entry.get('date'))
+            summary = entry.get('summary') if isinstance(entry.get('summary'), str) else ''
+            title = _text(entry.get('title')) or _text(summary.strip().split('\n')[0], 80) or 'Meeting'
+            if when is None:
+                self.warn(f'The meeting {title[:40]!r} was skipped because its date could not be used.')
+                continue
+            if status == 'cancelled':
+                self.cancelled.append((when, title))
+                continue
+            kind = (_text(entry.get('kind')) or 'external').lower()
+            names = [n for n in _list(entry.get('contactNames')) if isinstance(n, str) and n.strip()]
+            lines = [summary.strip()] if summary.strip() else []
+            lines.append(f'Kind: {kind.capitalize()}')
+            if names:
+                lines.append('Contacts: ' + ', '.join(names))
+            description = '\n'.join(lines)
+            if status == 'scheduled':
+                row = self.row(title, 'open', min(when, self.fallback), description, due=when)
+            else:
+                row = self.row(title, 'closed', when, description, closed=when)
+            self.out.tasks.append(row)
+            self.out.meetings += 1
+
+    def details(self):
+        raw, p = self.raw, plain_markdown
+        lines = []
+        deal = []
+        for label, key in (('Stage', 'stage'), ('Account', 'accountName'), ('Opportunity ID', 'opportunityID')):
+            if (value := _text(raw.get(key), 200)):
+                deal.append(f'- **{label}:** {p(value)}')
+        if isinstance(raw.get('isPOC'), bool):
+            deal.append(f'- **Proof of concept:** {"yes" if raw["isPOC"] else "no"}')
+        if raw.get('isStarred') is True:
+            deal.append('- **Starred:** yes')
+        cents = raw.get('estimatedValueCents')
+        if isinstance(cents, int) and not isinstance(cents, bool):
+            dollars = cents / 100
+            shown = f'{dollars:,.0f}' if cents % 100 == 0 else f'{dollars:,.2f}'
+            deal.append(f'- **Estimated value:** ${shown}')
+        close = _when(raw.get('targetCloseDate'))
+        if close:
+            deal.append(f'- **Target close date:** {close.date().isoformat()}')
+        if deal:
+            lines += ['## Deal', *deal, '']
+        contacts = []
+        for c in _list(raw.get('contacts')):
+            if isinstance(c, dict) and (name := _text(c.get('name'), 200)):
+                parts = [p(name)] + [p(v) for v in (_text(c.get('title'), 200), _text(c.get('email'), 200)) if v]
+                kind = _text(c.get('type'), 40)
+                contacts.append('- ' + ' — '.join(parts) + (f' ({p(kind)})' if kind else ''))
+        if contacts:
+            lines += ['## Contacts', *contacts, '']
+        checkpoints = []
+        for c in _list(raw.get('checkpoints')):
+            if isinstance(c, dict) and (title := _text(c.get('title'), 200)):
+                stage = _text(c.get('stage'), 60)
+                box = 'x' if c.get('isCompleted') is True else ' '
+                checkpoints.append(f'- [{box}] {p(title)}' + (f' ({p(stage)})' if stage else ''))
+        if checkpoints:
+            lines += ['## Checkpoints', *checkpoints, '']
+        playbooks = []
+        for b in _list(raw.get('appliedPlaybooks')):
+            if isinstance(b, dict) and (motion := _text(b.get('motionID'), 100)):
+                modules = ', '.join(p(m) for m in _list(b.get('moduleIDs')) if isinstance(m, str) and m.strip())
+                applied = _when(b.get('appliedAt'))
+                playbooks.append(f'- {p(motion)}' + (f' (modules: {modules})' if modules else '')
+                                 + (f', applied {applied.date().isoformat()}' if applied else ''))
+        if playbooks:
+            lines += ['## Applied playbooks', *playbooks, '']
+        if self.cancelled:
+            lines += ['## Cancelled meetings (not imported)',
+                      *(f'- {when.date().isoformat()}: {p(title)}' for when, title in sorted(self.cancelled)), '']
+        if not lines:
+            return ''
+        if self.exported:
+            lines = [f'Exported from Charter for macOS on {self.exported.date().isoformat()}.', '', *lines]
+        return '\n'.join(lines).rstrip() + '\n'
+
+
+def map_project(raw: dict, index: int, exported: str) -> ImportedProject:
+    """Map one exported project. A defect that can be worked around is a warning; one that cannot is a problem."""
+    mapper = _Mapper(raw, index, exported)
+    try:
+        return mapper.run()
+    except Exception as exc:        # a malformed project must never stop the preview of the others
+        mapper.out.problems.append(f'The project could not be read: {type(exc).__name__}.')
+        return mapper.out
