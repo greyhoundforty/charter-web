@@ -1,0 +1,5 @@
+{% extends 'base.html' %}{% block title %}Signed out{% endblock %}{% block crumb %}Signed out{% endblock %}
+{% block content %}<h1>You are signed out</h1>
+<p>Your session on this Charter has ended. Signing in again may not ask for a password, because your identity provider can keep its own session.</p>
+<p><a class="button" href="{{url_for('auth.login')}}">Sign in</a></p>
+{% endblock %}

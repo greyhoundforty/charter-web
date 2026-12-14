@@ -47,3 +47,23 @@ class FakeTracker:
         issue = next(i for i in self.issues if i['id'] == issue_id)
         issue['status'] = 'closed'
         return [issue]
+
+
+class FakeOIDC:
+    """A stand-in for the sign-in provider. ``claims`` is what a successful sign-in returns; tests change it between
+    sign-ins to be different people."""
+
+    def __init__(self, claims=None):
+        self.claims = claims
+        self.redirect_uri = None
+        self.fail = False
+
+    def start(self, redirect_uri):
+        from flask import redirect
+        self.redirect_uri = redirect_uri
+        return redirect('/auth/callback?code=ok')
+
+    def finish(self):
+        if self.fail:
+            raise RuntimeError('the provider said no')
+        return self.claims

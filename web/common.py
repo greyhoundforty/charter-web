@@ -1,15 +1,26 @@
 """Helpers shared by the blueprints: form parsing, project lookup, and access to the app's services."""
 
-from flask import current_app, request
+from flask import current_app, g, request
 
 from errors import NotFound, ValidationError
 from ids import is_slug
 from storage import read_json
 from urls import http_url
+from workspaces import workspace_dir
 
 
 def root():
-    return current_app.config['CHARTER'].data_dir
+    """Where this request's data lives: the data folder, or in hosted mode the signed-in person's own folder.
+
+    In hosted mode there is no fallback: a request with nobody signed in has no data folder at all.
+    """
+    settings = current_app.config['CHARTER']
+    if settings.hosted is None:
+        return settings.data_dir
+    uid = g.get('uid')
+    if not uid:
+        raise RuntimeError('No signed-in workspace for this request')
+    return workspace_dir(settings.data_dir, uid)
 
 
 def field(key, limit):

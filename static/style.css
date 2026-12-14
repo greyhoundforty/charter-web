@@ -85,3 +85,4 @@ nav .navhead{margin-top:26px}nav a .icon{flex:none}
 .hero .button.outline{background:transparent;border:1px solid #fff;margin-left:8px}.hero .button.outline:hover{background:rgba(255,255,255,.12)}
 .importtable td{vertical-align:top}.importtable input[type=checkbox]{width:auto}.badge{display:inline-block;margin-left:8px;padding:2px 8px;font-size:12px;background:#e0e0e0;border-radius:10px}
 .importtable details{font-size:13px}.importresult{margin:0 0 14px}.importresult h2{margin:0 0 6px}
+header .who{margin-left:auto;font-size:14px;color:#c6c6c6}header .signout{margin:0}header .signout button{background:transparent;color:#fff;border:1px solid #6f6f6f;padding:6px 12px;font-size:13px;cursor:pointer}header .signout button:hover{background:#393939}

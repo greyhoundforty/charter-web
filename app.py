@@ -1,13 +1,15 @@
 """Application factory and settings. Request handling lives in the ``web`` package."""
 import os
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import web
-from auth import HostedSettings, hosted_settings_from_env
+from auth import AuthlibOIDC, HostedSettings, hosted_settings_from_env
 from beads import BeadsCLI, IssueSnapshots, IssueSyncer, configure_tracker
 from ids import register as register_converters
 from meetings import MeetingImporter, MeetingStore
@@ -47,7 +49,7 @@ def configure_trackers(data_dir):
             configure_tracker(path / 'tasks')
 
 
-def create_app(settings=None, tracker=None):
+def create_app(settings=None, tracker=None, oidc=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     sweep_deleted(settings.data_dir)
@@ -55,6 +57,12 @@ def create_app(settings=None, tracker=None):
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings
+    if settings.hosted:
+        app.secret_key = settings.hosted.secret_key
+        app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
+                          PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)       # we only listen behind a proxy
+        oidc = oidc or AuthlibOIDC(app, settings.hosted)
     cli = tracker or BeadsCLI(logger=app.logger)
     syncer = IssueSyncer(cli, IssueSnapshots(), lambda: project_paths(settings.data_dir),
                          interval=settings.sync_seconds, logger=app.logger)
@@ -64,7 +72,7 @@ def create_app(settings=None, tracker=None):
         importer = MeetingImporter(store, settings.meetings_dir, interval=settings.sync_seconds, logger=app.logger)
         importer.import_once()
     app.extensions['charter'] = SimpleNamespace(tracker=cli, syncer=syncer, notes=NoteRepo(),
-                                                meetings=store, importer=importer)
+                                                meetings=store, importer=importer, oidc=oidc)
     register_converters(app)
     web.register(app)
     if settings.preload_templates:

@@ -90,3 +90,28 @@ class OIDCClient(Protocol):
     def start(self, redirect_uri: str): ...
 
     def finish(self) -> Mapping: ...
+
+
+class AuthlibOIDC:
+    """Signing in through Authlib's Flask client, against any OpenID Connect provider (IBM Cloud App ID).
+
+    The provider's endpoints come from its discovery document, fetched on first use. State, nonce and PKCE are
+    handled by Authlib, which also checks the ID token's signature, issuer, audience and nonce.
+    """
+
+    def __init__(self, app, settings: HostedSettings):
+        from authlib.integrations.flask_client import OAuth  # imported here so this module loads without Flask
+        self.client = OAuth(app).register(
+            'appid', client_id=settings.client_id, client_secret=settings.client_secret,
+            server_metadata_url=settings.discovery_url,
+            client_kwargs={'scope': 'openid email profile', 'code_challenge_method': 'S256'})
+
+    def start(self, redirect_uri: str):
+        return self.client.authorize_redirect(redirect_uri)
+
+    def finish(self) -> Mapping:
+        token = self.client.authorize_access_token()
+        claims = dict(token.get('userinfo') or {})
+        if not claims.get('email'):                              # some providers keep the e-mail out of the ID token
+            claims.update(self.client.userinfo(token=token))
+        return claims

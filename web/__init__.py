@@ -88,8 +88,14 @@ def preload_templates(app):
 def register(app):
     for module in (projects, tags, notes, docs, issues, meetings, imports):
         app.register_blueprint(module.bp)
+    hosted = app.config['CHARTER'].hosted is not None
+    if hosted:
+        from web import auth as web_auth
+        app.register_blueprint(web_auth.bp)
     app.before_request(check_host)
     app.before_request(check_origin)
+    if hosted:
+        app.before_request(web_auth.require_login)       # after the host and origin checks
     app.after_request(add_security_headers)
     app.context_processor(lambda: dict(meetings_on=current_app.extensions['charter'].meetings is not None,
                                        quick_links=quick_links()))
