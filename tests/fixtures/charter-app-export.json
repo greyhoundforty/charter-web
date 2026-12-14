@@ -1,0 +1,84 @@
+{
+  "exportDate" : "2026-12-14T14:34:30Z",
+  "exportVersion" : "1",
+  "projects" : [
+    {
+      "accountName" : "Acme Corp",
+      "checkpoints" : [
+        {
+          "isCompleted" : false,
+          "sortOrder" : 0,
+          "stage" : "Proposal",
+          "title" : "Proposal delivered"
+        },
+        {
+          "isCompleted" : false,
+          "sortOrder" : 0,
+          "stage" : "Refine",
+          "title" : "Target mapping reviewed"
+        }
+      ],
+      "contacts" : [
+
+      ],
+      "engagements" : [
+        {
+          "contactNames" : [
+
+          ],
+          "date" : "2026-12-02T18:00:00Z",
+          "summary" : ""
+        }
+      ],
+      "gtmNavAccountLink" : "",
+      "isPOC" : false,
+      "iscOpportunityLink" : "",
+      "name" : "Acme Corp — Migration Mapping (VMware Exit)",
+      "notes" : [
+
+      ],
+      "oneDriveFolderLink" : "",
+      "stage" : "Refine",
+      "tags" : [
+
+      ],
+      "tasks" : [
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Collect current-state inventory"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Map workloads to target services"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Build migration BOM"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Create target architecture diagram"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Analyze RVTools \/ vCenter export"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Choose target: VPC VSI vs VMware on IBM Cloud vs ROKS Virtualization"
+        },
+        {
+          "createdAt" : "2026-12-02T08:27:29Z",
+          "isCompleted" : false,
+          "title" : "Select migration tooling and waves"
+        }
+      ]
+    }
+  ]
+}
