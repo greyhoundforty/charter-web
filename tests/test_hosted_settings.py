@@ -35,7 +35,8 @@ def test_missing_settings_are_named():
     with pytest.raises(ConfigError) as caught:
         read(partial)
     message = str(caught.value)
-    for name in ('CHARTER_OIDC_CLIENT_ID', 'CHARTER_OIDC_CLIENT_SECRET', 'CHARTER_SECRET_KEY', 'CHARTER_ALLOWED_EMAILS'):
+    for name in ('CHARTER_OIDC_CLIENT_ID', 'CHARTER_OIDC_CLIENT_SECRET', 'CHARTER_SECRET_KEY',
+                 'CHARTER_ALLOWED_EMAILS'):
         assert name in message
     assert 'CHARTER_OIDC_DISCOVERY_URL' not in message
 

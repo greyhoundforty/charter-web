@@ -1,8 +1,11 @@
 """Hosted mode: settings, and the checks on who signs in, with no Flask dependency."""
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Protocol
+from urllib.parse import urlsplit
 
-from errors import ConfigError
+from errors import ConfigError, Forbidden
+from workspaces import user_id
 
 OIDC_SETTINGS = ('CHARTER_OIDC_DISCOVERY_URL', 'CHARTER_OIDC_CLIENT_ID', 'CHARTER_OIDC_CLIENT_SECRET')
 REQUIRED = OIDC_SETTINGS + ('CHARTER_SECRET_KEY', 'CHARTER_ALLOWED_EMAILS')
@@ -40,3 +43,50 @@ def hosted_settings_from_env(env: Mapping[str, str], *, meetings_dir) -> HostedS
                           "person's OneDrive. Remove CHARTER_MEETINGS_DIR.")
     return HostedSettings(values['CHARTER_OIDC_DISCOVERY_URL'], values['CHARTER_OIDC_CLIENT_ID'],
                           values['CHARTER_OIDC_CLIENT_SECRET'], values['CHARTER_SECRET_KEY'], emails)
+
+
+REFUSED = 'Your account is not on the access list for this Charter.'
+NEXT_LIMIT = 2000
+
+
+@dataclass(frozen=True)
+class Identity:
+    uid: str
+    email: str
+    name: str
+
+
+def identity_from_claims(claims, allowed: frozenset) -> Identity:
+    """Who a verified sign-in is, if they are allowed in. Every refusal gives the same message, so it does not say
+    whether an address exists or why it was turned away."""
+    if not isinstance(claims, Mapping):
+        raise Forbidden(REFUSED)
+    sub, email = claims.get('sub'), claims.get('email')
+    if not isinstance(sub, str) or not sub or not isinstance(email, str):
+        raise Forbidden(REFUSED)
+    email = email.strip().lower()
+    verified = claims.get('email_verified')
+    if email not in allowed or verified is False or (isinstance(verified, str) and verified.strip().lower() == 'false'):
+        raise Forbidden(REFUSED)
+    name = claims.get('name')
+    shown = name.strip() if isinstance(name, str) and name.strip() else email
+    return Identity(uid=user_id(sub), email=email, name=shown)
+
+
+def safe_next(value) -> str:
+    """``value`` if it is a path on this site, else ``/``: the place to go after signing in must never be elsewhere."""
+    if not isinstance(value, str) or not value.startswith('/') or value.startswith('//') or len(value) > NEXT_LIMIT:
+        return '/'
+    if '\\' in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return '/'
+    parts = urlsplit(value)
+    return value if not parts.scheme and not parts.netloc else '/'
+
+
+class OIDCClient(Protocol):
+    """The provider side of signing in. ``start`` redirects the person to the provider (state, nonce and PKCE are
+    handled inside); ``finish`` checks what came back and returns the verified user claims."""
+
+    def start(self, redirect_uri: str): ...
+
+    def finish(self) -> Mapping: ...
