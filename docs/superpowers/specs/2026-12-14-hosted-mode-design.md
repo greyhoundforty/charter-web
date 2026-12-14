@@ -95,3 +95,5 @@ Wording and layout of the "not on the access list" and sign-in pages, a small si
 - No data migration for hosted mode: a new hosted install starts empty.
 - Meetings and hosted mode cannot be combined.
 - Calendar and due dates follow the server's time zone (`TZ`), the same for everyone, because Beads reads a date-only due date in the server's zone. A tester in another zone may see a date a day off near midnight. Per-person zones are out of scope.
+- The sidebar quick links (`quick-links.json`) and the import staging folder live in each person's workspace, so they are per person with no extra code. Pages shown before sign-in never read a workspace, so they show no quick links.
+- A hosted install starts empty: projects in the single-user `data/` folder are not shown. People bring projects in with **Import** or by copying a project folder into their workspace.
