@@ -65,3 +65,32 @@ def note_repo():
 def meeting_store():
     """The meetings store, or None when CHARTER_MEETINGS_DIR is not set (the feature is off)."""
     return current_app.extensions['charter'].meetings
+
+
+QUICK_LINK_LIMIT = 20
+
+
+def quick_links():
+    """The sidebar's quick links, from ``quick-links.json`` in the data folder: ``[{"label": ..., "url": ...}]``.
+
+    The list is cosmetic, so nothing about it may break a page: a missing or damaged file, an entry of the wrong
+    shape, or an address that is not plain http(s) all just mean fewer links.
+    """
+    try:
+        items = read_json(root() / 'quick-links.json')
+        links = []
+        for item in items if isinstance(items, list) else []:
+            if not (isinstance(item, dict) and isinstance(item.get('label'), str) and isinstance(item.get('url'), str)):
+                continue
+            label = ' '.join(item['label'].split())[:60]
+            try:
+                url = http_url(item['url'], label)
+            except ValidationError:
+                continue
+            if label:
+                links.append(dict(label=label, url=url))
+            if len(links) == QUICK_LINK_LIMIT:
+                break
+        return links
+    except Exception:
+        return []

@@ -9,6 +9,7 @@ from engagements import local_day
 from errors import DomainError, Forbidden
 from storage import display_time
 from web import docs, issues, meetings, notes, projects, tags
+from web.common import quick_links
 
 markdown = MarkdownIt('commonmark', {'html': False}).enable('table')
 
@@ -90,7 +91,8 @@ def register(app):
     app.before_request(check_host)
     app.before_request(check_origin)
     app.after_request(add_security_headers)
-    app.context_processor(lambda: dict(meetings_on=current_app.extensions['charter'].meetings is not None))
+    app.context_processor(lambda: dict(meetings_on=current_app.extensions['charter'].meetings is not None,
+                                       quick_links=quick_links()))
     app.add_template_filter(render_markdown, 'md')
     app.add_template_filter(date, 'date')
     app.add_template_filter(day, 'day')

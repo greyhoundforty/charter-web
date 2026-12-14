@@ -96,6 +96,19 @@ Dates are calendar days in the server's time zone, the same zone `bd` uses to re
 
 Optionally, a Power Automate flow can write your day's meetings to a OneDrive folder, and Charter shows them in an **Inbox** where you assign each one to a project. Assigned meetings appear on the project's calendar, and you can turn one into a task or a note. Set `CHARTER_MEETINGS_DIR` to turn it on. [Setting up the flow](docs/meetings-flow.md) covers the flow, the file format and Docker.
 
+### Quick links in the sidebar
+
+To pin addresses you use all the time (an intranet, a knowledge base, a docs site) under the sidebar, put them in `quick-links.json` in the data folder:
+
+```json
+[
+  {"label": "Company intranet", "url": "https://intranet.example.org/"},
+  {"label": "Cloud docs", "url": "https://docs.example.org/"}
+]
+```
+
+They open in a new tab, in the order listed, up to 20. Only `http` and `https` addresses are used, and a missing or damaged file just means no links. The file is yours: it stays out of the repository.
+
 ### Deleting a project
 
 Open the project and choose the trash can icon at the top right. The confirmation page lists what will go. Deleting removes the whole project folder, including its task list, and cannot be undone. Tags are shared and stay. If removal fails part way, Charter names the leftover `.deleting-…` folder in your data directory, which is safe to delete by hand, and finishes the job when it next starts.
