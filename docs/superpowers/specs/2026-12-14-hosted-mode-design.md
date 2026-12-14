@@ -2,7 +2,7 @@
 
 Status: draft, waiting for approval. Nothing is built yet.
 
-This is the second of three designs for putting Charter on a VM that colleagues can use. The first, `2026-12-14-document-storage-design.md`, moves documents to Garage. The third, deploying the VM (network, Docker Compose, HTTPS), comes after this one is built, because it depends on both.
+This is the first of two designs for putting Charter on a VM that colleagues can use. The second, deploying the VM (network, Docker Compose, HTTPS), comes after this one is built, because it depends on it. Documents stay as files in each project's folder (an object store was tried and dropped: see the `archive/garage-documents` tag), so a person's documents are private for the same reason their notes are.
 
 ## Intent
 
@@ -12,7 +12,7 @@ Let a few colleagues use one shared Charter at a web address. They sign in throu
 
 - Unsigned-in visitors cannot see or change anything.
 - Only people on an e-mail allow-list can get in, even if they can sign in to App ID.
-- Each signed-in person works in a separate folder, and in a separate part of the document bucket.
+- Each signed-in person works in a separate folder that holds their projects, notes, tasks, tags and documents.
 - Everything about signing in is configuration, so one image works for local use and for hosting.
 - Running Charter for yourself, with no settings, behaves exactly as it does today.
 
@@ -57,7 +57,7 @@ Hosted mode is on when `CHARTER_REQUIRE_AUTH=1`. Then all of these are required,
 
 `CHARTER_OIDC_DISCOVERY_URL` (App ID's `.well-known/openid-configuration` address), `CHARTER_OIDC_CLIENT_ID`, `CHARTER_OIDC_CLIENT_SECRET`, `CHARTER_SECRET_KEY` (signs the session cookie), and `CHARTER_ALLOWED_EMAILS` (comma separated). The public host name goes in the existing `CHARTER_ALLOWED_HOSTS`.
 
-Setting the OIDC variables without `CHARTER_REQUIRE_AUTH` is an error too, so a half-configured server never starts open. Hosted mode with `CHARTER_MEETINGS_DIR` set is an error. Hosted mode needs the S3 settings from the document-storage design.
+Setting the OIDC variables without `CHARTER_REQUIRE_AUTH` is an error too, so a half-configured server never starts open. Hosted mode with `CHARTER_MEETINGS_DIR` set is an error.
 
 ### Signing in
 
@@ -72,11 +72,11 @@ New module `auth.py` and blueprint `web/auth.py`, using Authlib's Flask client:
 
 ### Private workspaces
 
-- `uid` is the first 32 hex characters of the SHA-256 of App ID's `sub`. It is safe in a path and in a bucket key, and does not reveal the e-mail.
+- `uid` is the first 32 hex characters of the SHA-256 of App ID's `sub`. It is safe in a path and does not reveal the e-mail.
 - In hosted mode `root()` returns `data/users/<uid>/`, creating it on first use, and writes `profile.json` there with the e-mail and name. Outside hosted mode it returns `data/` as today.
 - Because every route already finds projects through `root()`, project pages, tags, tasks, notes, deletion and the new-project routes become per person with no change to each one. A project id from another person's workspace is simply not found (404).
 - The places that look at all data move to a helper that lists every workspace folder: the background task sync, the leftover-deletion sweep at startup, and `flask configure-trackers`.
-- Documents use the workspace in their bucket key (`<uid>/<project>/<file>`), as in the document-storage design.
+- Documents need no change: they live in each project's `docs/` folder, so they are already inside the person's workspace.
 
 ### Testing
 
