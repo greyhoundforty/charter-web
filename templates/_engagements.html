@@ -3,7 +3,7 @@
 {% set s = cal.summary %}
 <section class="panel engagements">
   <div class="spread"><h2>Engagements <b class="count">{{cal.month_count}}</b></h2>
-    <small>Open tasks appear on their due date. Completed tasks appear on the day they were closed.</small></div>
+    <small>Open tasks appear on their due date. Completed tasks appear on the day they were closed. <a href="{{url_for('issues.dashboard',project=p.id,status='open')}}">See them on the Task Dashboard →</a></small></div>
   <dl class="stats">
     <div><dt>Last engagement</dt><dd>{% if s.last_done %}{{s.last_done.strftime('%b %d, %Y')}} <small>({{'today' if s.days_since==0 else ('yesterday' if s.days_since==1 else s.days_since ~ ' days ago')}})</small>{% else %}None yet{% endif %}</dd></div>
     <div><dt>Next scheduled</dt><dd>{% if s.next_planned %}{{s.next_planned.strftime('%b %d, %Y')}} <small>({{'today' if s.days_until==0 else ('tomorrow' if s.days_until==1 else 'in ' ~ s.days_until ~ ' days')}})</small>{% else %}Nothing scheduled{% endif %}</dd></div>
@@ -46,12 +46,13 @@
     <h3 id="day-heading">{{cal.selected.strftime('%A, %B %d, %Y')}}</h3>
     {% set day_meetings = cal.meeting_days.get(cal.selected, []) %}
     {% for i in cal.day_items %}<div class="entry spread">
-      <div><small>{{i.id}} · {{'Completed' if i.kind=='done' else i.status|replace('_',' ')}}{% if i.overdue %} · overdue{% endif %}</small><h4>{{i.title}}</h4></div>
+      <div><small>{{i.id}} · P{{i.priority}} · {{'Completed' if i.kind=='done' else i.status|replace('_',' ')}}{% if i.overdue %} · overdue{% endif %}</small><h4>{{i.title}}</h4></div>
       {% if i.kind=='planned' %}<form method="post" action="{{url_for('issues.schedule',pid=p.id)}}" class="inline">
         <input type="hidden" name="task" value="{{i.id}}"><input type="hidden" name="month" value="{{ym}}"><input type="hidden" name="day" value="{{cal.selected.isoformat()}}">
         <input type="date" min="{{cal.min_day}}" max="{{cal.max_day}}" name="due" value="{{i.day.isoformat()}}" aria-label="Due date for {{i.title}}" required>
         <button>Move</button><button name="action" value="clear" formnovalidate>Remove from calendar</button>
-      </form>{% endif %}
+      </form>
+      <form method="post" action="{{url_for('issues.task',pid=p.id)}}" class="inline"><input type="hidden" name="view" value="engagements"><input type="hidden" name="month" value="{{ym}}">{% if cal.selected %}<input type="hidden" name="day" value="{{cal.selected.isoformat()}}">{% endif %}<button name="close" value="{{i.id}}" aria-label="Close {{i.title}}">Close task</button></form>{% endif %}
     </div>{% endfor %}
     {% for mt in day_meetings %}<div class="entry spread meeting-entry">
       <div><small>Meeting · {{mt.start[11:16]}}{% if mt.end %}–{{mt.end[11:16]}}{% endif %}{% if mt.location %} · {{mt.location}}{% endif %}</small><h4>{{mt.title or 'Untitled meeting'}}</h4>
@@ -66,6 +67,7 @@
     <form method="post" action="{{url_for('issues.task',pid=p.id)}}" class="inline add-on-day">
       <input type="hidden" name="view" value="engagements"><input type="hidden" name="month" value="{{ym}}"><input type="hidden" name="day" value="{{cal.selected.isoformat()}}">
       <input name="title" aria-label="New task title" placeholder="New task on this day" maxlength="200" required>
+      <select name="priority" aria-label="Priority">{% for label in ['Critical','High','Medium','Low','Backlog'] %}<option value="{{loop.index0}}" {% if loop.index0==2 %}selected{% endif %}>P{{loop.index0}} · {{label}}</option>{% endfor %}</select>
       <input type="date" min="{{cal.min_day}}" max="{{cal.max_day}}" name="due" value="{{cal.selected.isoformat()}}" aria-label="Due date" required>
       <button class="button">Add task {{icon('add')}}</button>
     </form>
@@ -74,11 +76,18 @@
 
   <h3>Unscheduled tasks <b class="count">{{cal.unscheduled|length}}</b></h3>
   {% for u in cal.unscheduled %}<div class="entry spread">
-    <div><small>{{u.id}} · {{u.status|replace('_',' ')}}</small><h4>{{u.title}}</h4></div>
+    <div><small>{{u.id}} · P{{u.priority}} · {{u.status|replace('_',' ')}}</small><h4>{{u.title}}</h4></div>
     <form method="post" action="{{url_for('issues.schedule',pid=p.id)}}" class="inline">
       <input type="hidden" name="task" value="{{u.id}}"><input type="hidden" name="month" value="{{ym}}">{% if cal.selected %}<input type="hidden" name="day" value="{{cal.selected.isoformat()}}">{% endif %}
       <input type="date" min="{{cal.min_day}}" max="{{cal.max_day}}" name="due" value="{{(cal.selected or cal.today).isoformat()}}" aria-label="Date for {{u.title}}" required>
       <button>Schedule</button>
     </form>
+    <form method="post" action="{{url_for('issues.task',pid=p.id)}}" class="inline"><input type="hidden" name="view" value="engagements"><input type="hidden" name="month" value="{{ym}}">{% if cal.selected %}<input type="hidden" name="day" value="{{cal.selected.isoformat()}}">{% endif %}<button name="close" value="{{u.id}}" aria-label="Close {{u.title}}">Close task</button></form>
   </div>{% else %}<p>Every open task has a date.</p>{% endfor %}
+  <form method="post" action="{{url_for('issues.task',pid=p.id)}}" class="inline add-on-day">
+    <input type="hidden" name="view" value="engagements"><input type="hidden" name="month" value="{{ym}}">{% if cal.selected %}<input type="hidden" name="day" value="{{cal.selected.isoformat()}}">{% endif %}
+    <input name="title" aria-label="New unscheduled task title" placeholder="New task, no date yet" maxlength="200" required>
+    <select name="priority" aria-label="Priority">{% for label in ['Critical','High','Medium','Low','Backlog'] %}<option value="{{loop.index0}}" {% if loop.index0==2 %}selected{% endif %}>P{{loop.index0}} · {{label}}</option>{% endfor %}</select>
+    <button class="button">Add task {{icon('add')}}</button>
+  </form>
 </section>

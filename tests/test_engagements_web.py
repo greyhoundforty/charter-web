@@ -465,3 +465,35 @@ def test_the_calendar_is_usable_by_assistive_tech(client, pid, seed):
     strip = page.split('class="strip"')[1].split('</ol>')[0]
     assert 'aria-hidden="true"' in strip and 'sr-only' in strip and strip.count('December 2026: 1 done, 1 planned') >= 1
     assert '<caption class="sr-only">Tasks in December 2026</caption>' in page
+
+
+# ---- the same tasks as the board --------------------
+
+def test_a_task_added_from_a_day_can_carry_a_priority(client, pid, tracker):
+    client.post(f'/p/{pid}/tasks', data=dict(title='Urgent', due='2026-12-22', priority='0', view='engagements'))
+    assert str(tracker.issues[0]['priority']) == '0'
+
+
+def test_an_unscheduled_task_can_be_added_from_the_tab(client, pid, tracker):
+    response = client.post(f'/p/{pid}/tasks', data=dict(title='Someday', priority='3', view='engagements',
+                                                         month='2026-12'))
+    assert location(response)[1] == dict(tab='engagements', month='2026-12')
+    assert tracker.issues[0]['title'] == 'Someday' and not tracker.issues[0].get('due_at')
+
+
+def test_the_tab_shows_priority_and_links_to_the_board(client, pid, seed):
+    seed(issue('task-1', 'Workshop', due='2026-12-18', priority=1), issue('task-2', 'Idea', priority=3))
+    page = calendar_page(client, pid, day='2026-12-18')
+    assert 'P1' in page and 'P3' in page
+    assert f'/tasks?project={pid}&amp;status=open' in page
+    assert 'name="priority"' in page
+
+
+def test_a_task_closes_from_the_calendar_and_returns_to_the_same_day(client, pid, seed, tracker):
+    seed(issue('task-1', 'Workshop', due='2026-12-18'), issue('task-2', 'Idea'))
+    page = calendar_page(client, pid, day='2026-12-18')
+    assert page.count('name="close"') == 2
+    response = client.post(f'/p/{pid}/tasks', data=dict(close='task-1', view='engagements', month='2026-12',
+                                                         day='2026-12-18'))
+    assert location(response)[1] == dict(tab='engagements', month='2026-12', day='2026-12-18')
+    assert [i['status'] for i in tracker.issues] == ['closed', 'open']
