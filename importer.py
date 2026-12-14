@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,11 +18,15 @@ from uuid import uuid4
 from errors import NotFound, ValidationError
 from meetings import plain_markdown
 from notes import TITLE_LIMIT
+from storage import lock
 from urls import http_url
 
 SUPPORTED_VERSION = '1'
 MAX_PROJECTS = 500
 MAX_ITEMS = 2000             # notes, tasks or meetings in one project
+MAX_TOTAL_ITEMS = 100_000    # notes, tasks and meetings in one file, so a preview stays quick and small
+MAX_TAGS = 50                # per project
+MAX_WARNINGS = 50            # shown per project
 NAME_LIMIT = 120
 TASK_TITLE_LIMIT = 200
 DESCRIPTION_LIMIT = 5000
@@ -62,6 +67,11 @@ def load(data: bytes) -> Bundle:
         raise ValidationError('The export has no list of projects.')
     if len(projects) > MAX_PROJECTS:
         raise ValidationError(f'The export has {len(projects)} projects; the limit is {MAX_PROJECTS}.')
+    total = sum(len(v) for p in projects if isinstance(p, dict)
+                for k in ('tasks', 'notes', 'engagements') if isinstance(v := p.get(k), list))
+    if total > MAX_TOTAL_ITEMS:
+        raise ValidationError(f'The export holds {total:,} notes, tasks and meetings in total; the limit is '
+                              f'{MAX_TOTAL_ITEMS:,}. Export fewer projects at a time.')
     exported = doc.get('exportDate')
     return Bundle(exported=exported if isinstance(exported, str) else '',
                   projects=[p for p in projects if isinstance(p, dict)])
@@ -95,6 +105,11 @@ def _text(value, limit=None):
     return (value[:limit] if limit else value) or None
 
 
+def one(text):
+    """``text`` on one line, so a line break in a field cannot start new Markdown."""
+    return ' '.join(str(text).split())
+
+
 def _list(value):
     return value if isinstance(value, list) else []
 
@@ -126,20 +141,40 @@ class _Mapper:
         self.exported = _when(exported)
         self.fallback = self.exported or datetime.now(timezone.utc).replace(microsecond=0)
         self.cancelled = []
+        self.meeting_lines = []
+        self.sections = {}
+        self.suppressed = 0
+        self.date_fallbacks = 0
+        self.date_examples = []
 
     def warn(self, message):
-        self.out.warnings.append(message)
+        if len(self.out.warnings) < MAX_WARNINGS:
+            self.out.warnings.append(message)
+        else:
+            self.suppressed += 1
 
-    def date(self, value, what, required_for=None):
-        """A UTC datetime for ``value``; an unusable one falls back to the export date with a warning."""
+    def date(self, value, what):
+        """A UTC datetime for ``value``. An unusable one falls back to the export date; these are counted and
+        reported once, not once each."""
         moment = _when(value)
         if moment is None:
-            if value not in (None, ''):
-                self.warn(f'{what}: the date {str(value)[:40]!r} could not be used, so the export date was used.')
-            else:
-                self.warn(f'{what}: no date, so the export date was used.')
+            self.date_fallbacks += 1
+            if len(self.date_examples) < 3:
+                shown = f'{str(value)[:30]!r}' if value not in (None, '') else 'no date'
+                self.date_examples.append(f'{what}: {shown}')
             return self.fallback
         return moment
+
+    def close(self):
+        """Add the grouped warnings and the note about warnings that were not shown."""
+        if self.date_fallbacks:
+            used = 'the export date' if self.exported else "today's date"
+            plural = '' if self.date_fallbacks == 1 else 's'
+            examples = '; '.join(self.date_examples)
+            self.out.warnings.append(f'{self.date_fallbacks:,} date{plural} missing or unusable, so {used} was used '
+                                     f'(for example {examples}).')
+        if self.suppressed:
+            self.out.warnings.append(f'{self.suppressed:,} more warnings were not shown.')
 
     def each(self, key, what):
         """The entries of a list field that are objects; others are skipped with a warning."""
@@ -173,14 +208,23 @@ class _Mapper:
         return out
 
     def tags(self):
-        seen = []
+        seen, bad, extra = {}, [], 0
         for tag in _list(self.raw.get('tags')):
             name = ' '.join(tag.split()).casefold() if isinstance(tag, str) else ''
             if not name or len(name) > 64:
-                self.warn(f'A tag was skipped (empty, not text, or longer than 64 characters): {str(tag)[:30]!r}.')
+                if len(bad) < 3:
+                    bad.append(str(tag)[:30])
+                else:
+                    extra += 1
             elif name not in seen:
-                seen.append(name)
-        self.out.tags = seen
+                if len(seen) < MAX_TAGS:
+                    seen[name] = True
+                else:
+                    extra += 1
+        if bad or extra:
+            self.warn(f'{len(bad) + extra:,} tag(s) were skipped: empty, not text, longer than 64 characters, or over '
+                      f'the limit of {MAX_TAGS} per project' + (f' (for example {bad!r})' if bad else '') + '.')
+        self.out.tags = list(seen)
 
     def links(self):
         for key, label in LINK_LABELS:
@@ -228,6 +272,8 @@ class _Mapper:
                 self.warn(f'The task {title[:40]!r} was cut to {TASK_TITLE_LIMIT} characters.')
             created = self.date(entry.get('createdAt'), f'Task {title[:40]!r}')
             section = _text(entry.get('sectionName'), DESCRIPTION_LIMIT * 2)
+            if section:
+                self.sections.setdefault(section[:200], []).append(title)
             description = f'Section: {section}' if section else None
             if description and len(description) > DESCRIPTION_LIMIT:
                 self.warn(f'The description of task {title[:40]!r} was cut to {DESCRIPTION_LIMIT} characters.')
@@ -261,6 +307,7 @@ class _Mapper:
                 row = self.row(title, 'closed', when, description, closed=when)
             self.out.tasks.append(row)
             self.out.meetings += 1
+            self.meeting_lines.append((when, status, kind, title, summary, names))
 
     def details(self):
         raw, p = self.raw, plain_markdown
@@ -291,6 +338,23 @@ class _Mapper:
                 contacts.append('- ' + ' — '.join(parts) + (f' ({p(kind)})' if kind else ''))
         if contacts:
             lines += ['## Contacts', *contacts, '']
+        if self.meeting_lines:
+            lines += ['## Meetings']
+            for when, status, kind, title, summary, names in sorted(self.meeting_lines, key=lambda m: m[0]):
+                label = 'scheduled' if status == 'scheduled' else 'held'
+                line = f'- {when.date().isoformat()} ({label}, {p(one(kind)[:20])}): {p(one(title))}'
+                if summary.strip():
+                    line += f' — {p(one(summary)[:500])}'
+                if names:
+                    line += f' — contacts: {p(one(", ".join(names))[:300])}'
+                lines.append(line)
+            lines.append('')
+        if self.sections:
+            lines += ['## Task sections']
+            for section, titles in list(self.sections.items())[:100]:
+                more = f' and {len(titles) - 50} more' if len(titles) > 50 else ''
+                lines.append(f'- {p(one(section))}: {p(one("; ".join(titles[:50])))}{more}')
+            lines.append('')
         checkpoints = []
         for c in _list(raw.get('checkpoints')):
             if isinstance(c, dict) and (title := _text(c.get('title'), 200)):
@@ -322,7 +386,9 @@ def map_project(raw: dict, index: int, exported: str) -> ImportedProject:
     """Map one exported project. A defect that can be worked around is a warning; one that cannot is a problem."""
     mapper = _Mapper(raw, index, exported)
     try:
-        return mapper.run()
+        mapper.run()
+        mapper.close()
+        return mapper.out
     except Exception as exc:        # a malformed project must never stop the preview of the others
         mapper.out.problems.append(f'The project could not be read: {type(exc).__name__}.')
         return mapper.out
@@ -371,12 +437,28 @@ class Stage:
         return data, sorted({i for i in done if isinstance(i, int)}) if isinstance(done, list) else []
 
     def mark_done(self, token, indexes) -> None:
-        _, done = self.load(token)
+        """Record imported indexes. Unlike ``load`` this never expires the upload: it is called while a run is
+        under way, and a run must be able to finish what it started."""
+        if not self._file(token).exists():
+            raise NotFound()
+        try:
+            done = json.loads(self._file(token, '.done').read_text())
+        except (FileNotFoundError, ValueError):
+            done = []
+        done = [i for i in done if isinstance(i, int)] if isinstance(done, list) else []
         self._write(self._file(token, '.done'), json.dumps(sorted(set(done) | set(indexes))).encode())
+
+    @contextmanager
+    def exclusive(self, token):
+        """Hold a lock for this upload, so two requests (a double click, a second tab) cannot import it at once."""
+        if not self._file(token).exists():
+            raise NotFound()
+        with lock(self.folder, f'{token}.lock'):
+            yield
 
     def delete(self, token) -> None:
         try:
-            for suffix in ('.json', '.done'):
+            for suffix in ('.json', '.done', '.lock'):
                 self._file(token, suffix).unlink(missing_ok=True)
         except NotFound:
             pass
@@ -388,8 +470,12 @@ class Stage:
         if self.folder.is_dir():
             for path in self.folder.iterdir():
                 token = path.name.split('.')[0]
-                if TOKEN.fullmatch(token) and now - path.stat().st_mtime > STAGE_MAX_AGE:
+                if now - path.stat().st_mtime <= STAGE_MAX_AGE:
+                    continue
+                if TOKEN.fullmatch(token):
                     removed.add(token)
+                elif path.name.startswith('.tmp-'):
+                    path.unlink(missing_ok=True)       # a write that was cut short
         for token in removed:
             self.delete(token)
         return len(removed)

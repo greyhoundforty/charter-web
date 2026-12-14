@@ -133,7 +133,7 @@ def test_batches_then_the_rest_and_the_file_is_deleted(web, app):
     first = web.post(location, data={'project': every}).get_data(as_text=True)
     assert len(names(web)) == BATCH == 10
     assert f'{BATCH + 5} more selected projects are waiting' in first and f'Import the next {BATCH}' in first
-    assert len(staged_files(app)) == 2                                       # the file and its progress record
+    assert len(staged_files(app)) == 3                             # the file, its progress record and its lock
     second = web.post(location, data={'project': every}).get_data(as_text=True)
     assert len(names(web)) == 2 * BATCH and '5 more selected projects are waiting' in second
     third = web.post(location, data={'project': every}).get_data(as_text=True)

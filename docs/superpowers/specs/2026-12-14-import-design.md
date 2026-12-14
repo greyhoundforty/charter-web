@@ -43,7 +43,7 @@ For carrying the file from the preview to the confirmation:
 2. Put the whole file in a hidden form field. Breaks on large exports.
 3. Import straight away with no preview. Gives no chance to skip a project or spot duplicates.
 
-For long imports: **import synchronously, at most 10 projects per confirmation (chosen)**, and keep the rest staged for another click. Each project takes about 6 seconds with real Beads (measured), and the server's request timeout is 120 seconds. A background job with a progress page is more machinery than a one-off import needs.
+For long imports: **import synchronously, at most 10 projects per confirmation (chosen)**, and keep the rest staged for another click. Each project takes about 6 seconds with real Beads (measured), and the page waits for the whole batch. (The first version said the server's 120-second request timeout was the limit; the review showed it does not cut a running request, so batches are sized by work instead.) A background job with a progress page is more machinery than a one-off import needs.
 
 ## Design
 

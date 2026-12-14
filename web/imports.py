@@ -1,6 +1,6 @@
 """Importing projects from the macOS Charter app: the function that imports one project, and the pages."""
 import logging
-from time import time
+from time import monotonic, time
 
 from flask import Blueprint, redirect, render_template, request, url_for
 
@@ -10,10 +10,11 @@ from storage import read_json
 from web.common import issue_syncer, issue_tracker, note_repo, project_paths, root
 from web.projects import NAME_LIMIT, create_project
 from web.tags import remember_tags
-from workspace import delete_project
 
 log = logging.getLogger('charter.import')
-BATCH = 10            # about 6 seconds a project with real Beads, so one request stays well inside the 120-second limit
+BATCH = 10            # at most this many projects per confirmation ...
+BUDGET_SECONDS = 60   # ... and no new project is started after this long ...
+ROW_BUDGET = 5000     # ... or once this many notes and tasks have been imported (about 6 s a project with real Beads)
 
 bp = Blueprint('imports', __name__)
 
@@ -43,16 +44,18 @@ def unique_name(name, existing):
 
 
 def import_project(item: ImportedProject, existing: set) -> Result:
-    """Create one project from ``item``. Never raises: a failure removes the half-made project and sets ``error``."""
-    name = unique_name(item.name, existing)
-    pid = None
-    try:
-        def tags():
-            remember_tags(item.tags)
-            return list(item.tags)
+    """Create one project from ``item``. Never raises an ordinary error: a failure sets ``error``.
 
-        pid = create_project(name, tags=tags, links=item.links)
-        path = root() / pid
+    The notes and tasks are added while the folder is still hidden, so a failure, or a process that dies, leaves
+    no project behind.
+    """
+    name = unique_name(item.name, existing)
+
+    def tags():
+        remember_tags(item.tags)
+        return list(item.tags)
+
+    def fill(path):
         notes = note_repo()
         for note in item.notes:
             notes.create(path, note['title'], note['body'], created=note['created'])
@@ -61,17 +64,15 @@ def import_project(item: ImportedProject, existing: set) -> Result:
         if item.tasks:
             issue_tracker().import_issues(path, item.tasks)
             issue_syncer().sync(path, time())
+
+    try:
+        pid = create_project(name, tags=tags, links=item.links, fill=fill)
         existing.add(name.casefold())
         return Result(item.index, name, pid, notes=len(item.notes) + bool(item.details), tasks=len(item.tasks),
                       warnings=list(item.warnings))
     except Exception as exc:
         if not isinstance(exc, DomainError):
             log.exception('Importing %r failed', item.name)
-        if pid:
-            try:
-                delete_project(root() / pid)
-            except Exception:
-                log.exception('Could not remove the half-made project %s', pid)
         message = exc.message if isinstance(exc, DomainError) and exc.message else 'The project could not be created.'
         return Result(item.index, name, None, warnings=list(item.warnings), error=message)
 
@@ -127,18 +128,29 @@ def preview(token):
 
 @bp.post('/import/<hex32:token>')
 def run(token):
-    items, done = staged(token)
-    chosen = choose(request.form, items, done)
-    if not chosen:
-        return redirect(url_for('imports.preview', token=token))
-    now, waiting = chosen[:BATCH], chosen[BATCH:]
-    existing = existing_names()
-    results = [import_project(items[i], existing) for i in now]
     stage = Stage(root())
-    stage.mark_done(token, [r.index for r in results if r.pid])
-    done = set(done) | {r.index for r in results if r.pid}
-    remaining = [i.index for i in items if not i.problems and i.index not in done]
-    if not remaining:
-        stage.delete(token)
+    with stage.exclusive(token):                     # a double click or a second tab waits, then finds nothing left
+        items, done = staged(token)
+        chosen = choose(request.form, items, done)
+        if not chosen:
+            return redirect(url_for('imports.preview', token=token))
+        existing = existing_names()
+        results, rows, started = [], 0, monotonic()
+        for index in chosen[:BATCH]:
+            if results and (monotonic() - started > BUDGET_SECONDS or rows >= ROW_BUDGET):
+                break
+            result = import_project(items[index], existing)
+            results.append(result)
+            rows += len(items[index].tasks) + len(items[index].notes)
+            if result.pid:
+                done = list(done) + [index]
+                try:
+                    stage.mark_done(token, [index])            # as each one finishes, so nothing is done twice
+                except NotFound:
+                    pass
+        waiting = chosen[len(results):]
+        remaining = [i.index for i in items if not i.problems and i.index not in done]
+        if not remaining:
+            stage.delete(token)
     return render_template('import_result.html', token=token, results=results, waiting=waiting, remaining=remaining,
                            batch=BATCH, failed=sum(1 for r in results if r.error))

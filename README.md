@@ -101,10 +101,11 @@ Optionally, a Power Automate flow can write your day's meetings to a OneDrive fo
 If you used the Charter app for macOS, **Import** on the Projects page brings its projects across. In the Mac app, open **Export Projects**, choose **JSON** and click **Export…**; then pick that file on the import page. You get a preview before anything is created, with a checkbox for each project.
 
 - **What comes across:** names, tags, the ISC, GTM and OneDrive links (as quick links), notes with their original dates, and tasks with their created and completed dates. Meetings become tasks on their dates, so they show on the Engagements calendar.
-- **What goes in one note:** anything with no place here (stage, deal value, target close date, contacts, checkpoints, playbooks, cancelled meetings) is written into a note called "Imported from Charter for macOS", so nothing is lost.
+- **What goes in one note:** anything with no place here (stage, deal value, target close date, contacts, checkpoints, playbooks, the meetings' summaries and attendees, task section names, cancelled meetings) is written into a note called "Imported from Charter for macOS", so nothing is lost.
 - **Not included:** documents (the export has none) and task due dates (the Mac app's export does not write them).
 - **Duplicates:** a name that already exists starts unticked; if you import it anyway it is named "(imported)". Importing the same file twice never overwrites anything.
-- **Batches:** each project takes about six seconds, so up to 10 are imported per click. If you ticked more, the result page offers the next batch.
+- **Batches:** each project takes about six seconds, so one click imports up to 10 projects, fewer if they are large (it stops starting new ones after about a minute of work). If you ticked more, the result page offers the next batch. Wait for the page to finish rather than clicking again: a second click while one is running is held until the first is done, and never imports anything twice.
+- **Size limit:** a file can hold up to 100,000 notes, tasks and meetings in total, and 500 projects.
 - **Problems:** anything skipped or changed (an unusable link, a date that could not be read) is listed as a warning on the preview and the result. A project that fails part way is removed and reported, and the others carry on.
 
 ### Quick links in the sidebar

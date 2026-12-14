@@ -12,7 +12,7 @@ from ids import register as register_converters
 from meetings import MeetingImporter, MeetingStore
 from notes import NoteRepo
 from web.common import project_paths
-from workspace import sweep_deleted
+from workspace import sweep_deleted, sweep_onboarding
 
 LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 
@@ -48,6 +48,7 @@ def create_app(settings=None, tracker=None):
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     sweep_deleted(settings.data_dir)
+    sweep_onboarding(settings.data_dir)
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = settings.max_upload
     app.config['CHARTER'] = settings

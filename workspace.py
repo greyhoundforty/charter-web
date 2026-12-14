@@ -52,6 +52,21 @@ def delete_project(path):
                            f'({exc.strerror})') from exc
 
 
+def sweep_onboarding(data_dir, max_age=3600, now=None):
+    """Remove ``.onboard-*`` scratch folders a crash left behind. Only ones older than ``max_age`` seconds are
+    touched, because another request may be building a project in a fresh one right now."""
+    now = time.time() if now is None else now
+    swept = 0
+    for leftover in data_dir.glob('.onboard-*'):
+        try:
+            if leftover.is_dir() and not leftover.is_symlink() and now - leftover.stat().st_mtime > max_age:
+                shutil.rmtree(leftover)
+                swept += 1
+        except OSError:
+            log.warning('Could not remove leftover %s; will retry at the next start', leftover.name)
+    return swept
+
+
 def sweep_deleted(data_dir):
     """Finish removals that failed earlier. Only folders this module renamed are touched."""
     swept = 0

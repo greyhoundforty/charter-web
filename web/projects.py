@@ -73,12 +73,14 @@ def index():
                            directory=tag_directory(), accents=colours)
 
 
-def create_project(name, tags=lambda: [], links_from_request=False, links=None):
+def create_project(name, tags=lambda: [], links_from_request=False, links=None, fill=None):
     """Create a project folder with its Beads tracker, and return its id.
 
     The folder is built under a hidden scratch name and renamed into place at the end, so a failure part way
     leaves no half-made project in the listing. ``tags`` is called once the links and the tracker have succeeded,
     because choosing tags can add them to the shared directory and a failed creation must not leave those behind.
+    ``fill(path)``, if given, adds notes, tasks and the like while the folder is still hidden, so a project is never
+    listed half full, even if the process dies part way.
     """
     slug = secure_filename(name).lower().replace('_', '-')
     slug = re.sub('[^a-z0-9-]', '', slug)[:48].strip('-') or 'project'
@@ -97,6 +99,8 @@ def create_project(name, tags=lambda: [], links_from_request=False, links=None):
         issue_tracker().init(path)
         JsonDoc(path / 'project.json').write(dict(name=name, created=now(), tags=tags()))
         issue_snapshots().save(path, [])
+        if fill:
+            fill(path)
         path.rename(root() / pid)
     return pid
 
