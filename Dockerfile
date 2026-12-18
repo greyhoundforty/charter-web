@@ -1,4 +1,4 @@
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN set -eu; case "$TARGETARCH" in amd64) hash=2f92b904ecf35b607e44dc5c39229173af69c54f1183e8d709f1773540cdcf3b;; arm64) hash=4ce9446a68edc13202b76c84a47d66fb3dad2787b6464c9522a108faf9c1c608;; *) exit 1;; esac; \
